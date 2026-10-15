@@ -1,22 +1,20 @@
 {% extends "base.html" %}
-{% block title %}Lavinville — Phones{% endblock %}
+{% block title %}Lavinville — Skier phones{% endblock %}
 {% block subtitle %}Skier phones{% endblock %}
+{% block nav %}<a href="/join">Join as a skier</a><a href="/qr">Show QR</a>{% endblock %}
 {% block content %}
-<div class="panel">
-  <p><a class="btn" href="/join">📲 Join as a new skier (jury)</a>
-     <a class="btn" href="/qr">Show QR</a></p>
-</div>
-<div class="panel">
-  <h2>All skiers</h2>
+<h1>Skier phones</h1>
+<p class="lead">Open any simulated phone, or join as a new skier from your own.</p>
+<section class="card">
   <table>
-    <thead><tr><th>Pass</th><th>Name</th><th>App</th><th>Phone</th></tr></thead>
+    <thead><tr><th>Pass</th><th>Name</th><th>App</th><th></th></tr></thead>
     <tbody>
       {% for s in skiers %}
-      <tr><td>{{ s.pass }}</td><td>{{ s.name }}</td>
-          <td>{{ "yes" if s.has_app else "no app" }}</td>
-          <td>{% if s.has_app %}<a class="btn" href="/phone/{{ s.pass }}">open</a>{% else %}—{% endif %}</td></tr>
+      <tr><td class="mono">{{ s.pass }}</td><td>{{ s.name }}</td>
+          <td>{{ "Installed" if s.has_app else "No app" }}</td>
+          <td>{% if s.has_app %}<a class="btn btn-sm" href="/phone/{{ s.pass }}">Open phone</a>{% else %}<span class="muted">—</span>{% endif %}</td></tr>
       {% endfor %}
     </tbody>
   </table>
-</div>
+</section>
 {% endblock %}

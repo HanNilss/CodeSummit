@@ -1,43 +1,160 @@
 {% extends "base.html" %}
-{% block title %}Phone — {{ skier.name }}{% endblock %}
-{% block subtitle %}Phone · {{ skier.pass }} {{ skier.name }}{% endblock %}
-{% block content %}
+{% block title %}LavinMQurity — {{ skier.name }}{% endblock %}
+{% block body_class %}phone-body{% endblock %}
+{% block body %}
+<div class="phone">
+  <header class="ph-hdr">
+    <img src="{{ url_for('static', filename='logo-reversed.png') }}" alt="LavinMQurity">
+    <span class="spacer"></span>
+    <span class="ph-chip">{{ skier.pass }}</span>
+  </header>
 
-{% if no_app %}
-<div class="panel"><p class="muted">This skier has no app — no phone to show.</p></div>
-{% else %}
+  <div id="live" style="flex:1;display:flex;flex-direction:column"
+       data-alert="{{ alert.incident if alert and alert.incident else '' }}" data-state="{{ state or '' }}">
 
-{% if alert %}
-<div class="panel" style="border-color:var(--danger)">
-  <h2 style="color:var(--danger)">🚨 {{ alert.text }}</h2>
-  <p class="muted">Incident {{ alert.incident }} · slope {{ alert.slope }}</p>
-  <form method="post" action="/phone/{{ skier.pass }}/reply" style="display:inline">
-    <input type="hidden" name="type" value="safe">
-    <button class="btn btn-ok" type="submit">I'm safe</button>
-  </form>
-  <form method="post" action="/phone/{{ skier.pass }}/reply" style="display:inline">
-    <input type="hidden" name="type" value="help">
-    <button class="btn btn-danger" type="submit">I need help</button>
-  </form>
-  {% if state %}<p class="muted">Last reply: <b>{{ state }}</b></p>{% endif %}
+  {% if no_app %}
+    <main class="ph-main">
+      <div class="ph-hero"><h1>{{ skier.name }}</h1><p>Pass {{ skier.pass }} / no app installed</p></div>
+      <div class="ph-card">
+        <h2>No phone to reach</h2>
+        <p>This skier only has a ski pass. If their slope is hit, they stay on the patrol list until someone finds them.</p>
+      </div>
+    </main>
+
+  {% elif alert and alert.slope and state in ("safe", "help") %}
+    {% if state == "safe" %}
+    <section class="answered is-safe">
+      <span class="mono" style="font-size:12px">Reply sent · skier/{{ skier.pass }}/reply</span>
+      <h1>You told patrol you're safe.</h1>
+      <p>You're off the search list for slope {{ alert.slope }}. Stay clear of the slide area and follow staff instructions.</p>
+      <span class="grow"></span>
+      <form method="post" action="/phone/{{ skier.pass }}/reply" class="js-reply">
+        <input type="hidden" name="type" value="help">
+        <button class="btn btn-block" type="submit">I need help after all</button>
+      </form>
+    </section>
+    {% else %}
+    <section class="answered is-help">
+      <span class="mono" style="font-size:12px">Reply sent · skier/{{ skier.pass }}/reply</span>
+      <h1>Patrol knows you need help.</h1>
+      <p>You're at the top of the rescue list. Stay where you are if it's safe, keep warm, and keep this phone on.</p>
+      <span class="grow"></span>
+      <form method="post" action="/phone/{{ skier.pass }}/reply" class="js-reply">
+        <input type="hidden" name="type" value="safe">
+        <button class="btn btn-block" type="submit">I'm safe now</button>
+      </form>
+    </section>
+    {% endif %}
+
+  {% elif alert and alert.slope %}
+    <section class="alert-take" role="alertdialog" aria-labelledby="alert-h">
+      <div class="kicker"><span>Avalanche alert</span><span>{{ alert.incident }}</span></div>
+      <h1 id="alert-h">Avalanche on slope {{ alert.slope }}.</h1>
+      <p>You scanned a lift that serves this slope. Tell patrol if you're safe so they can search for the people who aren't.</p>
+      <span class="delivered"><i></i>Alert received · your phone confirmed delivery</span>
+      <span class="grow"></span>
+      <div class="answer">
+        <form method="post" action="/phone/{{ skier.pass }}/reply" class="js-reply">
+          <input type="hidden" name="type" value="safe">
+          <button class="answer-btn answer-safe" type="submit">I'm safe <small>Remove me from search</small></button>
+        </form>
+        <form method="post" action="/phone/{{ skier.pass }}/reply" class="js-reply">
+          <input type="hidden" name="type" value="help">
+          <button class="answer-btn answer-help" type="submit">I need help <small>Send patrol</small></button>
+        </form>
+      </div>
+    </section>
+
+  {% else %}
+    <main class="ph-main">
+      <div class="ph-hero">
+        <h1>Lavinville</h1>
+        <p>{{ skier.name }} / pass {{ skier.pass }}{% if skier.last_lift %} / last lift {{ skier.last_lift }}{% endif %}</p>
+      </div>
+      <div class="ph-card" id="danger-card" hidden>
+        <div class="dl">
+          <span class="dl-num" id="p-risk">–</span>
+          <span><span class="dl-label" id="p-risk-label">—</span><br><span class="dl-sub">Avalanche danger today · <span id="p-risk-wx"></span></span></span>
+        </div>
+      </div>
+      <div class="ph-card">
+        <h2>No avalanche alerts for you</h2>
+        <p>If a sensor fires on a slope served by a lift you just rode, this phone alerts you and asks if you're safe.</p>
+      </div>
+      <p class="ph-note">Danger ratings are a forecast, not a guarantee. Read the local bulletin before leaving the marked area.</p>
+    </main>
+  {% endif %}
+
+  {% if not no_app %}
+    <div class="ph-foot">
+      <details class="demo" id="demo">
+        <summary>Demo controls</summary>
+        <div class="demo-in">
+          <span class="switch {{ '' if reception else 'off' }}"><i></i>Reception {{ "on" if reception else "off" }}</span>
+          <form method="post" action="/phone/{{ skier.pass }}/reception" class="js-reply">
+            <input type="hidden" name="on" value="{{ 0 if reception else 1 }}">
+            <button class="btn btn-sm" type="submit">Turn {{ "off" if reception else "on" }}</button>
+          </form>
+        </div>
+        <p>Off drops the connection abruptly, so the broker fires this phone's Last Will. On reconnects and delivers any alert LavinMQ queued meanwhile.</p>
+      </details>
+    </div>
+  {% endif %}
+  </div>
 </div>
-{% else %}
-<div class="panel"><p class="muted">No alerts. Enjoy the slopes. 🎿</p></div>
-{% endif %}
+{% endblock %}
 
-<div class="panel">
-  <strong>Reception:</strong> {{ "ON" if reception else "OFF" }}
-  <form method="post" action="/phone/{{ skier.pass }}/reception" style="display:inline">
-    <input type="hidden" name="on" value="{{ 0 if reception else 1 }}">
-    <button class="btn" type="submit">Turn {{ "OFF" if reception else "ON" }}</button>
-  </form>
-  <p class="muted">OFF drops the connection abruptly (Last Will fires). ON reconnects and gets queued alerts.</p>
-</div>
-
+{% block scripts %}
+{% if not no_app %}
 <script>
-// Light auto-refresh so a pushed alert shows up without manual reload.
-setTimeout(() => location.reload(), 3000);
+(() => {
+  const DANGER = {1: "Low", 2: "Moderate", 3: "Considerable", 4: "High", 5: "Very high"};
+  let weather = null, busy = false;
+  let lastServer = document.getElementById("live").innerHTML;   // compare server HTML, not the live DOM
+
+  function paintWeather() {
+    const card = document.getElementById("danger-card");
+    if (!card || !weather) return;
+    const lvl = Number(weather.risk_level);
+    const n = document.getElementById("p-risk");
+    n.textContent = lvl; n.dataset.level = lvl;
+    document.getElementById("p-risk-label").textContent = DANGER[lvl] || "—";
+    document.getElementById("p-risk-wx").textContent = `wind ${weather.wind} m/s`;
+    card.hidden = false;
+  }
+
+  // Swap #live with fresh server HTML — no full-page flash, keeps demo panel state.
+  function swap(html) {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const next = doc.getElementById("live"), cur = document.getElementById("live");
+    if (!next || next.innerHTML === lastServer) return;
+    lastServer = next.innerHTML;
+    const wasOpen = document.getElementById("demo")?.open;
+    const newAlert = next.dataset.alert && next.dataset.alert !== cur.dataset.alert;
+    cur.replaceWith(next);
+    if (wasOpen) document.getElementById("demo").open = true;
+    if (newAlert && navigator.vibrate) navigator.vibrate([250, 120, 250, 120, 400]);
+    bind(); paintWeather();
+  }
+  async function refresh() {
+    if (busy) return; busy = true;
+    try { swap(await (await fetch(location.pathname, {cache: "no-store"})).text()); }
+    catch (e) {} finally { busy = false; }
+  }
+  function bind() {
+    document.querySelectorAll("form.js-reply").forEach((f) => f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      f.querySelector("button").disabled = true;
+      const r = await fetch(f.action, {method: "POST", body: new URLSearchParams(new FormData(f))});
+      swap(await r.text());
+    }));
+  }
+
+  bind();
+  setInterval(refresh, 2500);                        // fallback poll
+  const es = new EventSource("/events");             // live state → refresh promptly
+  es.onmessage = (e) => { weather = JSON.parse(e.data).weather; paintWeather(); refresh(); };
+})();
 </script>
 {% endif %}
-<p><a class="btn" href="/">← all skiers</a></p>
 {% endblock %}

@@ -1,78 +1,77 @@
 {% extends "base.html" %}
-{% block title %}Lavinville — Patrol{% endblock %}
-{% block subtitle %}Ski Patrol{% endblock %}
+{% block title %}Lavinville — Ski patrol{% endblock %}
+{% block subtitle %}Ski patrol{% endblock %}
 {% block content %}
 
-<div class="panel" id="idle-panel" {% if incident %}style="display:none"{% endif %}>
-  <p class="muted">No active incident.</p>
+<div class="card idle" id="idle-panel" {% if incident %}style="display:none"{% endif %}>
+  <h2>No active incident</h2>
+  <p>The search map and the list of people to find open here the moment a sensor fires.</p>
 </div>
 
-<div class="panel" id="map-panel" {% if not incident %}style="display:none"{% endif %}>
-  <h2 id="map-title">🔎 Search area{% if incident %} — Slope {{ incident.slope }}{% endif %}</h2>
-  <p class="muted" id="map-lifts">{% if incident %}Serving lifts: {{ lifts|join(", ") }}{% endif %}</p>
-  <div class="map-wrap">
-    <svg id="map" class="map-svg" width="420" height="420" aria-label="search map"></svg>
+<div id="live-panel" {% if not incident %}style="display:none"{% endif %}>
+  <h1 id="map-title">{% if incident %}Search area · slope {{ incident.slope }}{% endif %}</h1>
+  <p class="lead" id="map-lifts">{% if incident %}Serving lifts {{ lifts|join(", ") }}{% endif %}</p>
+  <div class="page-grid">
+    <section class="card">
+      <svg id="map" class="map-svg" role="img" aria-label="Search map"></svg>
+      <div class="map-legend" style="margin-top:12px">
+        <span><span class="lg lg-cone"></span>Likely burial area</span>
+        <span><span class="lg lg-pin"></span>Possibly caught</span>
+        <span><span class="lg lg-cov"></span>Searched</span>
+        <span><span class="lg lg-found"></span>Safe or found</span>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-h"><h2>Possibly caught</h2><span class="meta" id="cov"></span></div>
+      <table>
+        <thead><tr><th>State</th><th>Name</th><th>Lift</th><th>Last scan</th><th></th></tr></thead>
+        <tbody id="caught-rows">
+          {% for r in caught_list %}
+          <tr><td><span class="badge state-{{ r.state }}">{{ r.state }}</span></td><td>{{ r.name }}</td>
+              <td class="mono">{{ r.last_lift or "—" }}</td><td class="mono">{{ r.last_scan_age }}s</td>
+              <td><button class="btn btn-sm btn-primary" data-pass="{{ r.pass }}">Mark found</button></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
   </div>
-  <div class="map-legend muted">
-    <span class="lg lg-cov"></span> searched
-    <span class="lg lg-pin"></span> last seen
-    <span class="lg lg-cone"></span> likely slide
-    <span class="lg lg-found"></span> found
-  </div>
 </div>
-
-<div class="panel" id="caught-panel" {% if not incident %}style="display:none"{% endif %}>
-  <h2>Possibly caught</h2>
-  <table>
-    <thead><tr><th>Pass</th><th>Name</th><th>State</th><th>Last lift</th><th>Age</th><th></th></tr></thead>
-    <tbody id="caught-rows">
-      {% for r in caught_list %}
-      <tr><td>{{ r.pass }}</td><td>{{ r.name }}</td>
-          <td><span class="badge state-{{ r.state }}">{{ r.state }}</span></td>
-          <td>{{ r.last_lift or "—" }}</td><td>{{ r.last_scan_age }}s</td>
-          <td>
-            <button class="btn btn-ok" onclick="markFound('{{ r.pass }}')">Found</button>
-          </td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-
-<p><a class="btn" href="/">← dashboard</a> <a class="btn" href="/112">112 view</a></p>
-
 {% endblock %}
+
 {% block scripts %}
 <script src="{{ url_for('static', filename='map.js') }}"></script>
 <script>
-const svg = document.getElementById("map");
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const nice = (r) => r.name && r.name !== r.pass ? r.name : (String(r.pass).startsWith("P") ? `Guest ${r.pass}` : `Skier ${r.pass}`);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const TXT = {HELP: "Needs help", SENT: "No reply", DELIVERED: "Delivered"};
 
-function markFound(pass) {
-  const fd = new URLSearchParams(); fd.set("pass", pass);
-  fetch("/found", {method:"POST", body:fd});
-}
+  $("caught-rows").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-pass]");
+    if (!b) return;
+    b.disabled = true; b.textContent = "Marked";
+    fetch("/found", {method: "POST", body: new URLSearchParams({pass: b.dataset.pass})});
+  });
 
-function render(d) {
-  const live = !!d.incident;
-  document.getElementById("idle-panel").style.display = live ? "none" : "";
-  document.getElementById("map-panel").style.display = live ? "" : "none";
-  document.getElementById("caught-panel").style.display = live ? "" : "none";
-  if (!live) return;
-
-  document.getElementById("map-title").textContent =
-    `🔎 Search area — Slope ${d.incident.slope}`;
-  document.getElementById("map-lifts").textContent =
-    `Serving lifts: ${d.incident.lifts.join(", ")}`;
-  LavinvilleMap.drawMap(svg, d.map, 420);
-
-  document.getElementById("caught-rows").innerHTML = d.caught_list.map(r =>
-    `<tr><td>${r.pass}</td><td>${r.name}</td>`+
-    `<td><span class="badge state-${r.state}">${r.state}</span></td>`+
-    `<td>${r.last_lift||"—"}</td><td>${r.last_scan_age}s</td>`+
-    `<td><button class="btn btn-ok" onclick="markFound('${r.pass}')">Found</button></td></tr>`
-  ).join("");
-}
-
-const es = new EventSource("/events");
-es.onmessage = (e) => render(JSON.parse(e.data));
+  function render(d) {
+    const live = !!d.incident;
+    $("idle-panel").style.display = live ? "none" : "";
+    $("live-panel").style.display = live ? "" : "none";
+    if (!live) return;
+    $("map-title").textContent = `Search area · slope ${d.incident.slope}`;
+    $("map-lifts").textContent = `Serving lifts ${d.incident.lifts.join(", ")} · ${d.possibly_caught} possibly caught`;
+    LavinvilleMap.drawMap($("map"), d.map, {});
+    const a = LavinvilleMap.analyze(d.map, null);
+    $("cov").textContent = a.coverage == null ? "" : `${Math.round(a.coverage * 100)}% of likely area searched`;
+    $("caught-rows").innerHTML = d.caught_list.length ? d.caught_list.map((r) =>
+      `<tr><td><span class="badge state-${r.state}">${TXT[r.state]}</span></td><td>${esc(nice(r))}</td>` +
+      `<td class="mono">${r.last_lift || "—"}</td><td class="mono">${r.last_scan_age}s</td>` +
+      `<td><button class="btn btn-sm btn-primary" data-pass="${esc(r.pass)}">Mark found</button></td></tr>`).join("")
+      : `<tr><td colspan="5" class="muted">Everyone exposed is safe or found.</td></tr>`;
+  }
+  const es = new EventSource("/events");
+  es.onmessage = (e) => render(JSON.parse(e.data));
+})();
 </script>
 {% endblock %}

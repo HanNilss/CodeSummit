@@ -1,124 +1,288 @@
 {% extends "base.html" %}
-{% block title %}Lavinville — Safety Center{% endblock %}
-{% block subtitle %}Safety Center Dashboard{% endblock %}
-{% block content %}
+{% block title %}Lavinville — Safety center{% endblock %}
+{% block body_class %}dash-body{% endblock %}
+{% block body %}
+<div class="dash" id="dash">
 
-<div class="panel" id="weather">
-  <strong>Weather</strong> —
-  Risk <b id="w-risk">{{ weather.risk_level }}</b>/5 ·
-  Wind <b id="w-wind">{{ weather.wind }}</b> m/s ·
-  Snow <b id="w-snow">{{ weather.snow_cm }}</b> cm
-</div>
+  <header class="dash-hdr">
+    <img class="logo" src="{{ url_for('static', filename='logo.png') }}" alt="LavinMQurity">
+    <div class="dash-title"><b>Safety center</b><span>Lavinville ski resort · live over LavinMQ</span></div>
+    <span class="spacer"></span>
+    <span class="status-chip" id="status-chip"><i></i><span id="status-text">No active incident</span></span>
+    <div class="wx">
+      <div class="dl">
+        <span class="dl-num" id="w-risk" data-level="{{ weather.risk_level }}">{{ weather.risk_level }}</span>
+        <span><span class="dl-label" id="w-risk-label">—</span><br><span class="dl-sub">Avalanche danger</span></span>
+      </div>
+      <div class="wx-item"><small>Wind</small><b><span id="w-wind">{{ weather.wind }}</span> m/s</b></div>
+      <div class="wx-item"><small>New snow</small><b><span id="w-snow">{{ weather.snow_cm }}</span> cm</b></div>
+    </div>
+    <span class="clock" id="clock">--:--:--</span>
+  </header>
 
-<div class="panel" style="display:flex; gap:20px; align-items:center; flex-wrap:wrap">
-  <img src="/qr" alt="Join QR" width="150" height="150"
-       style="background:#fff; padding:6px; border-radius:8px">
-  <div>
-    <strong>📲 Join as a skier</strong>
-    <p class="muted" style="margin:6px 0">Scan the QR, or open this on your phone (same wifi):</p>
-    <p style="font-size:18px"><a class="btn" href="{{ join_url }}">{{ join_url }}</a></p>
+  <section class="inc-band hidden" id="inc-band" aria-live="assertive">
+    <h1 id="inc-title">Avalanche reported</h1>
+    <div class="facts">
+      <div><b id="inc-lifts">—</b><span>Serving lifts</span></div>
+      <div><b id="inc-elapsed">00:00</b><span>Since sensor</span></div>
+      <div><b id="inc-id">—</b><span>Incident</span></div>
+    </div>
+    <span class="spacer"></span>
+    <a class="btn btn-sm" href="/patrol" target="_blank">Patrol view</a>
+    <a class="btn btn-sm" href="/112" target="_blank">112 report</a>
+  </section>
+
+  <div class="dash-grid">
+
+    <!-- Left: numbers, controls, live broker feed, join -->
+    <div class="col">
+      <section class="card">
+        <div class="kpis">
+          <div class="kpi"><small>Passes sold today</small><b id="sold">{{ passes_sold }}</b></div>
+          <div class="kpi"><small>On the mountain</small><b id="active">{{ active_now }}</b></div>
+          <div class="kpi kpi-caught" id="kpi-caught">
+            <small>Possibly caught</small><b id="caught">–</b>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-h"><h2>Simulate avalanche sensor</h2><span class="topic">resort/sensor/avalanche</span></div>
+        <div class="slopes" id="slopes">
+          {% for s in ["A","B","C","D"] %}
+          <form method="post" action="/trigger" class="slope-form">
+            <input type="hidden" name="slope" value="{{ s }}">
+            <button class="slope-btn" type="submit" data-slope="{{ s }}">{{ s }}<small>Slope</small></button>
+          </form>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="card feed-card">
+        <div class="card-h"><h2>Broker traffic</h2><span class="meta">live</span></div>
+        <ul class="feed" id="feed"><li class="feed-empty" style="display:block;border:0">Waiting for messages…</li></ul>
+      </section>
+
+      <section class="joins">
+        <a class="join" href="{{ join_url }}" target="_blank">
+          <img src="/qr" alt="QR code to join as a skier">
+          <b>Join as a skier</b><span class="mono">{{ join_url }}</span>
+        </a>
+        <a class="join" href="{{ rescuer_join_url }}" target="_blank">
+          <img src="/rescuer/qr" alt="QR code to join as a rescuer">
+          <b>Join as a rescuer</b><span class="mono">{{ rescuer_join_url }}</span>
+        </a>
+      </section>
+    </div>
+
+    <!-- Center: live map -->
+    <section class="card map-card">
+      <div class="card-h">
+        <h2 id="map-title">Lavinville slopes</h2>
+        <div class="map-legend">
+          <span><span class="lg lg-cone"></span>Likely burial area</span>
+          <span><span class="lg lg-pin"></span>Possibly caught, last lift</span>
+          <span><span class="lg lg-cov"></span>Searched</span>
+          <span><span class="lg lg-res"></span>Rescuer</span>
+        </div>
+      </div>
+      <div class="map-stage"><svg id="map" class="map-svg" role="img" aria-label="Live search map"></svg></div>
+      <div class="map-foot">
+        <span class="stat-inline"><b id="m-res">0</b>rescuers on the slope</span>
+        <span class="stat-inline"><b id="m-cov">–</b>of likely area searched</span>
+        <span class="stat-inline"><b id="m-found">0</b>found or safe</span>
+        <span class="spacer" style="flex:1"></span>
+        <span class="topic">rescuer/+/gps → central → SSE</span>
+      </div>
+    </section>
+
+    <!-- Right: roll call + who is on the mountain -->
+    <div class="col">
+      <section class="card roll-card hidden" id="roll-card">
+        <div class="card-h"><h2>Roll call</h2><span class="topic">skier/+/reply</span></div>
+        <div class="roll-head"><b id="roll-n">0</b><span id="roll-of">possibly caught</span></div>
+        <div class="stack" id="stack"></div>
+        <div class="legend" id="legend"></div>
+        <ul class="rows" id="roll-rows"></ul>
+      </section>
+
+      <section class="card skiers-card">
+        <div class="card-h"><h2>On the mountain</h2><span class="meta" id="ski-meta"></span></div>
+        <ul class="rows" id="ski-rows"></ul>
+      </section>
+    </div>
   </div>
 </div>
-
-<div class="panel" style="display:flex; gap:20px; align-items:center; flex-wrap:wrap">
-  <img src="/rescuer/qr" alt="Rescuer QR" width="150" height="150"
-       style="background:#fff; padding:6px; border-radius:8px">
-  <div>
-    <strong>🧭 Be a rescuer</strong>
-    <p class="muted" style="margin:6px 0">Scan to walk the search map on your phone,
-      or open this (same wifi):</p>
-    <p style="font-size:18px"><a class="btn" href="{{ rescuer_join_url }}">{{ rescuer_join_url }}</a></p>
-  </div>
-</div>
-
-<div class="panel">
-  <strong>Trigger avalanche sensor</strong>
-  <div style="margin-top:8px">
-    {% for s in ["A","B","C","D"] %}
-    <form method="post" action="/trigger" style="display:inline">
-      <input type="hidden" name="slope" value="{{ s }}">
-      <button class="btn btn-danger" type="submit">Slope {{ s }}</button>
-    </form>
-    {% endfor %}
-  </div>
-</div>
-
-<div class="panel">
-  <span class="muted">Passes sold today</span>
-  <div class="big-number" id="sold">{{ passes_sold }}</div>
-  <span class="muted">Active now</span>
-  <div class="big-number" id="active">{{ active_now }}</div>
-</div>
-
-<div class="panel" id="incident-panel" {% if not incident %}style="display:none"{% endif %}>
-  <h2>🚨 <span id="inc-head">{% if incident %}Incident — Slope {{ incident.slope }} (lifts {{ incident.lifts|join(", ") }}){% endif %}</span></h2>
-  <span class="muted">Possibly caught</span>
-  <div class="big-number" id="caught">{{ possibly_caught }}</div>
-  <div class="muted" id="breakdown">
-    HELP {{ breakdown.HELP }} · SENT {{ breakdown.SENT }} · DELIVERED {{ breakdown.DELIVERED }}
-    · SAFE {{ breakdown.SAFE }} · FOUND {{ breakdown.FOUND }}
-  </div>
-  <table style="margin-top:12px">
-    <thead><tr><th>#</th><th>Pass</th><th>Name</th><th>State</th><th>Last lift</th><th>Age</th></tr></thead>
-    <tbody id="caught-rows">
-      {% for r in caught_list %}
-      <tr><td>{{ loop.index }}</td><td>{{ r.pass }}</td><td>{{ r.name }}</td>
-          <td><span class="badge state-{{ r.state }}">{{ r.state }}</span></td>
-          <td>{{ r.last_lift or "—" }}</td><td>{{ r.last_scan_age }}s</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <p style="margin-top:10px"><a class="btn" href="/patrol">Patrol view</a> <a class="btn" href="/112">112 view</a></p>
-</div>
-
-<div class="panel">
-  <h2>Skiers</h2>
-  <table>
-    <thead><tr><th>Pass</th><th>Name</th><th>Last lift</th><th>Age</th><th>Active</th><th>Contact</th></tr></thead>
-    <tbody id="skier-rows">
-      {% for r in skiers %}
-      <tr><td>{{ r.pass }}</td><td>{{ r.name }}</td><td>{{ r.last_lift or "—" }}</td>
-          <td>{% if r.last_scan_age is not none %}{{ r.last_scan_age }}s{% else %}—{% endif %}</td>
-          <td>{{ "✅" if r.active else "—" }}</td>
-          <td>{{ "📵 lost contact" if r.lost_contact else "" }}</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-
 {% endblock %}
+
 {% block scripts %}
+<script src="{{ url_for('static', filename='map.js') }}"></script>
 <script>
-const order = {HELP:0, SENT:1, DELIVERED:2};
-const es = new EventSource("/events");
-es.onmessage = (e) => {
-  const d = JSON.parse(e.data);
-  document.getElementById("w-risk").textContent = d.weather.risk_level;
-  document.getElementById("w-wind").textContent = d.weather.wind;
-  document.getElementById("w-snow").textContent = d.weather.snow_cm;
-  document.getElementById("sold").textContent = d.passes_sold;
-  document.getElementById("active").textContent = d.active_now;
+(() => {
+  const INITIAL = {{ {"weather": weather, "passes_sold": passes_sold, "active_now": active_now,
+                      "skiers": skiers, "incident": incident, "possibly_caught": possibly_caught,
+                      "breakdown": breakdown, "caught_list": caught_list, "map": map} | tojson }};
 
-  const ip = document.getElementById("incident-panel");
-  if (d.incident) {
-    ip.style.display = "";
-    document.getElementById("inc-head").textContent =
-      `Incident — Slope ${d.incident.slope} (lifts ${d.incident.lifts.join(", ")})`;
-    document.getElementById("caught").textContent = d.possibly_caught;
-    const b = d.breakdown;
-    document.getElementById("breakdown").textContent =
-      `HELP ${b.HELP} · SENT ${b.SENT} · DELIVERED ${b.DELIVERED} · SAFE ${b.SAFE} · FOUND ${b.FOUND}`;
-    document.getElementById("caught-rows").innerHTML = d.caught_list.map((r,i) =>
-      `<tr><td>${i+1}</td><td>${r.pass}</td><td>${r.name}</td>`+
-      `<td><span class="badge state-${r.state}">${r.state}</span></td>`+
-      `<td>${r.last_lift||"—"}</td><td>${r.last_scan_age}s</td></tr>`).join("");
-  } else { ip.style.display = "none"; }
+  const DANGER = {1: "Low", 2: "Moderate", 3: "Considerable", 4: "High", 5: "Very high"};
+  const STATE_TEXT = {HELP: "Needs help", SENT: "No reply", DELIVERED: "Delivered", SAFE: "Safe", FOUND: "Found"};
+  const $ = (id) => document.getElementById(id);
+  const nice = (r) => r.name && r.name !== r.pass ? r.name : (String(r.pass).startsWith("P") ? `Guest ${r.pass}` : `Skier ${r.pass}`);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const fmtAge = (s) => s == null ? "—" : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m`;
+  const now = () => Date.now() / 1000;
+  const hhmmss = (d) => d.toTimeString().slice(0, 8);
 
-  document.getElementById("skier-rows").innerHTML = d.skiers.map(r =>
-    `<tr><td>${r.pass}</td><td>${r.name}</td><td>${r.last_lift||"—"}</td>`+
-    `<td>${r.last_scan_age!=null?r.last_scan_age+"s":"—"}</td>`+
-    `<td>${r.active?"✅":"—"}</td>`+
-    `<td>${r.lost_contact?"📵 lost contact":""}</td></tr>`).join("");
-};
+  let state = null, recvAt = now(), prev = null, prevAt = 0;
+  const firstSeen = {};            // pass -> time first seen (for highlight)
+  const lastGpsLog = {};           // rescuer -> time of last feed line
+
+  /* ---------- Broker traffic feed (derived from consecutive snapshots) ---------- */
+  const feed = [];
+  function log(topic, msg, hot) {
+    feed.unshift({t: new Date(), topic, msg, hot, fresh: true});
+    feed.length = Math.min(feed.length, 40);
+  }
+  function renderFeed() {
+    if (!feed.length) return;
+    $("feed").innerHTML = feed.map((f) =>
+      `<li class="${f.fresh ? "is-new" : ""} ${f.hot ? "is-hot" : ""}"><time>${hhmmss(f.t)}</time>` +
+      `<span class="msg">${esc(f.msg)}</span><span class="topic">${esc(f.topic)}</span></li>`).join("");
+    feed.forEach((f) => (f.fresh = false));
+  }
+  function diff(a, b, dt) {
+    if (!a) return;
+    const A = Object.fromEntries(a.skiers.map((s) => [s.pass, s]));
+    if (b.incident && (!a.incident || a.incident.incident !== b.incident.incident)) {
+      log("resort/sensor/avalanche", `Sensor fired on slope ${b.incident.slope}`, true);
+      log("patrol/incident", `Patrol notified · lifts ${b.incident.lifts.join(", ")}`);
+    }
+    for (const s of b.skiers) {
+      const o = A[s.pass];
+      if (!o) { log(`resort/lift/${s.last_lift || "?"}/scan`, `${s.pass} joined and scanned in`, s.pass.startsWith("P")); continue; }
+      if (s.last_scan_age != null && (o.last_scan_age == null || s.last_scan_age + 2 < o.last_scan_age + dt))
+        log(`resort/lift/${s.last_lift}/scan`, `${nice(s)} scanned at ${s.last_lift}`);
+      if (s.lost_contact && !o.lost_contact) log(`skier/${s.pass}/status`, `Last Will: ${nice(s)} lost contact`, true);
+      if (!s.lost_contact && o.lost_contact) log(`skier/${s.pass}/status`, `${nice(s)} back online`);
+      if (s.state && s.state !== o.state) {
+        if (s.state === "SENT") log(`skier/${s.pass}/alert`, `Alert sent to ${nice(s)} (QoS 1)`);
+        else if (s.state === "DELIVERED") log(`skier/${s.pass}/reply`, `${nice(s)}'s phone confirmed delivery`);
+        else if (s.state === "SAFE") log(`skier/${s.pass}/reply`, `${nice(s)} answered: safe`);
+        else if (s.state === "HELP") log(`skier/${s.pass}/reply`, `${nice(s)} needs help`, true);
+        else if (s.state === "FOUND") log("patrol/found", `${nice(s)} found by patrol`, true);
+      }
+    }
+    const R = Object.fromEntries((a.map?.rescuers || []).map((r) => [r.id, r]));
+    for (const r of b.map?.rescuers || []) {
+      const o = R[r.id];
+      if (!o) { log(`rescuer/${r.id}/gps`, `Rescuer ${r.id} joined the search`, true); continue; }
+      if ((o.x !== r.x || o.y !== r.y) && now() - (lastGpsLog[r.id] || 0) > 4) {
+        lastGpsLog[r.id] = now();
+        log(`rescuer/${r.id}/gps`, `${r.id} at ${r.x.toFixed(2)}, ${r.y.toFixed(2)}`);
+      }
+    }
+  }
+
+  /* ---------- Render ---------- */
+  function render(d) {
+    const live = !!d.incident;
+    document.body.classList.toggle("dash-idle", !live);
+
+    // Weather
+    const lvl = Number(d.weather.risk_level);
+    $("w-risk").textContent = lvl; $("w-risk").dataset.level = lvl;
+    $("w-risk-label").textContent = DANGER[lvl] || "—";
+    $("w-wind").textContent = d.weather.wind; $("w-snow").textContent = d.weather.snow_cm;
+
+    // Status + band
+    $("status-chip").classList.toggle("is-incident", live);
+    $("status-text").textContent = live ? `Incident · slope ${d.incident.slope}` : "No active incident";
+    $("inc-band").classList.toggle("hidden", !live);
+    if (live) {
+      $("inc-title").textContent = `Avalanche reported on slope ${d.incident.slope}`;
+      $("inc-lifts").textContent = d.incident.lifts.join(", ");
+      $("inc-id").textContent = d.incident.incident;
+    }
+    document.querySelectorAll(".slope-btn").forEach((b) =>
+      b.classList.toggle("is-active", live && b.dataset.slope === d.incident.slope));
+
+    // KPIs
+    $("sold").textContent = d.passes_sold;
+    $("active").textContent = d.active_now;
+    $("caught").textContent = live ? d.possibly_caught : "–";
+    $("kpi-caught").classList.toggle("is-live", live && d.possibly_caught > 0);
+
+    // Roll call
+    $("roll-card").classList.toggle("hidden", !live);
+    if (live) {
+      const b = d.breakdown, total = Object.values(b).reduce((x, y) => x + y, 0);
+      $("roll-n").textContent = d.possibly_caught;
+      $("roll-of").textContent = `possibly caught of ${total} exposed`;
+      const order = ["HELP", "SENT", "DELIVERED", "SAFE", "FOUND"];
+      $("stack").innerHTML = order.map((k) => `<i class="s-${k}" style="width:${total ? (b[k] / total) * 100 : 0}%"></i>`).join("");
+      $("legend").innerHTML = order.map((k) => `<span><b>${b[k]}</b> ${STATE_TEXT[k].toLowerCase()}</span>`).join("");
+      $("roll-rows").innerHTML = d.caught_list.length ? d.caught_list.map((r) =>
+        `<li class="row row-roll"><span class="badge state-${r.state}">${STATE_TEXT[r.state]}</span>` +
+        `<span class="name">${esc(nice(r))}</span><span class="lift">${r.last_lift || "—"}</span>` +
+        `<span class="age" data-age="${r.last_scan_age ?? ""}">${fmtAge(r.last_scan_age)}</span></li>`).join("")
+        : `<li class="empty" style="padding:8px 0">Everyone exposed has answered safe or been found.</li>`;
+    }
+
+    // Skiers
+    const t = now();
+    d.skiers.forEach((s) => { if (!(s.pass in firstSeen)) firstSeen[s.pass] = prev ? t : 0; });
+    const rank = (p) => p.startsWith("P") ? 0 : p.startsWith("S") ? 1 : 2;
+    const list = [...d.skiers].sort((a, b) => rank(a.pass) - rank(b.pass) || a.pass.localeCompare(b.pass));
+    $("ski-meta").textContent = `${d.active_now} active · ${d.skiers.length} passes`;
+    $("ski-rows").innerHTML = list.map((s) => {
+      const cls = ["row", "row-ski", s.lost_contact ? "is-lost" : "", t - firstSeen[s.pass] < 2 ? "is-new" : ""].join(" ");
+      const dot = s.lost_contact ? "lost" : s.active ? "on" : "";
+      return `<li class="${cls}"><span class="dot ${dot}"></span><span class="pid">${esc(s.pass)}</span>` +
+        `<span class="name">${esc(nice(s))}</span><span class="lift">${s.last_lift || "—"}</span>` +
+        `<span class="age" data-age="${s.last_scan_age ?? ""}">${fmtAge(s.last_scan_age)}</span></li>`;
+    }).join("");
+
+    // Map
+    const m = d.map;
+    $("map-title").textContent = live ? `Search area · slope ${d.incident.slope}` : "Lavinville slopes";
+    LavinvilleMap.drawMap($("map"), m, {});
+    const a = LavinvilleMap.analyze(m, null);
+    $("m-res").textContent = (m?.rescuers || []).length;
+    $("m-cov").textContent = a.coverage == null ? "–" : `${Math.round(a.coverage * 100)}%`;
+    $("m-found").textContent = live ? d.breakdown.SAFE + d.breakdown.FOUND : 0;
+  }
+
+  /* ---------- Clock + live ages ---------- */
+  function tick() {
+    const t = now();
+    $("clock").textContent = hhmmss(new Date());
+    const extra = Math.max(0, Math.round(t - recvAt));
+    document.querySelectorAll("[data-age]").forEach((n) => {
+      if (n.dataset.age === "") return;
+      n.textContent = fmtAge(Number(n.dataset.age) + extra);
+    });
+    if (state && state.incident) {
+      const e = Math.max(0, Math.floor(t - state.incident.ts));
+      $("inc-elapsed").textContent = `${String(Math.floor(e / 60)).padStart(2, "0")}:${String(e % 60).padStart(2, "0")}`;
+    }
+  }
+
+  function apply(d) {
+    const t = now();
+    diff(prev, d, t - prevAt);
+    prev = d; prevAt = t; state = d; recvAt = t;
+    render(d); renderFeed(); tick();
+  }
+
+  // Trigger buttons without a page reload (form still works without JS)
+  document.querySelectorAll(".slope-form").forEach((f) => f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    fetch("/trigger", {method: "POST", body: new URLSearchParams(new FormData(f))});
+  }));
+
+  apply(INITIAL);
+  setInterval(tick, 1000);
+  const es = new EventSource("/events");
+  es.onmessage = (e) => apply(JSON.parse(e.data));
+})();
 </script>
 {% endblock %}

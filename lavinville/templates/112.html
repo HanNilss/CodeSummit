@@ -2,16 +2,37 @@
 {% block title %}Lavinville — 112{% endblock %}
 {% block subtitle %}Emergency 112{% endblock %}
 {% block content %}
-<div class="panel">
-  <h2>112 report</h2>
-  <p>{{ report.text }}</p>
-  <table>
-    <tr><th>Exposed</th><td>{{ report.counts.exposed }}</td></tr>
-    <tr><th>Safe</th><td>{{ report.counts.safe }}</td></tr>
-    <tr><th>Possibly caught</th><td>{{ report.counts.possibly_caught }}</td></tr>
-    <tr><th>Needs help</th><td>{{ report.counts.needs_help }}</td></tr>
-  </table>
+<h1>112 situation report</h1>
+<p class="lead">Live summary for emergency services, published on <span class="mono">ems/112/report</span>.</p>
+
+<div class="ems-text" id="ems-text">{{ report.text }}</div>
+
+<div class="ems-grid">
+  <div class="ems-n"><small>Exposed</small><b id="n-exposed">{{ report.counts.exposed }}</b></div>
+  <div class="ems-n"><small>Safe or found</small><b id="n-safe">{{ report.counts.safe }}</b></div>
+  <div class="ems-n {{ 'is-hot' if report.counts.possibly_caught else '' }}" id="b-caught"><small>Possibly caught</small><b id="n-caught">{{ report.counts.possibly_caught }}</b></div>
+  <div class="ems-n {{ 'is-hot' if report.counts.needs_help else '' }}" id="b-help"><small>Asked for help</small><b id="n-help">{{ report.counts.needs_help }}</b></div>
 </div>
-<p><a class="btn" href="/">← dashboard</a> <a class="btn" href="/patrol">Patrol view</a></p>
-<script>setTimeout(() => location.reload(), 2000);</script>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const es = new EventSource("/events");
+  es.onmessage = (e) => {
+    const d = JSON.parse(e.data), b = d.breakdown;
+    const exposed = Object.values(b).reduce((x, y) => x + y, 0);
+    $("n-exposed").textContent = exposed;
+    $("n-safe").textContent = b.SAFE + b.FOUND;
+    $("n-caught").textContent = d.possibly_caught;
+    $("n-help").textContent = b.HELP;
+    $("b-caught").classList.toggle("is-hot", d.possibly_caught > 0);
+    $("b-help").classList.toggle("is-hot", b.HELP > 0);
+    $("ems-text").textContent = d.incident
+      ? `Avalanche slope ${d.incident.slope}. Exposed ${exposed}, safe ${b.SAFE}, found ${b.FOUND}, possibly caught ${d.possibly_caught}, need help ${b.HELP}.`
+      : "No active incident.";
+  };
+})();
+</script>
 {% endblock %}

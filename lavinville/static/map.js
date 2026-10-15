@@ -1,139 +1,243 @@
-/* Lavinville searched-area map renderer (Task 13).
+/* Lavinville searched-area map renderer + rescuer guidance (Task 13).
  *
  * Central is the single source of truth: it owns coverage + cones and ships
- * them in the SSE snapshot's `map` field. This file only DRAWS what it is given
- * (no coverage computed client-side). Shared by the rescuer phone screen and the
- * read-only /patrol screen.
+ * them in the SSE snapshot's `map` field. This file only DRAWS what it is
+ * given, plus a small read-only analysis (how much of the likely area has been
+ * searched, and which unsearched spot is closest for a given rescuer). That
+ * analysis never feeds back into central.
  *
- * Colors follow the LavinMQurity palette (Field Guide 03) and mirror the map
- * legend chips in style.css:
- *   snow #F7FAF8 base, glacier #D8EAF0 surface, frozen #7CA7B0 lines/coverage,
- *   warn #e0a24a cones, signal #FF7A3D on-list pins, muted-forest #4b6b63 found,
- *   forest #123B35 / muted text. On this light map, label text is dark for contrast.
+ * Map coords are normalized 0..1 ((0,0) top-left, +y = downhill). We draw into
+ * a 1000x1000 viewBox and let CSS size the <svg>.
  *
- * Map coords are normalized 0..1 (0,0 top-left, 1,1 bottom-right; +y = downhill).
+ * Mirrored config (display only — source of truth is mqttutil.py):
+ *   LIFT_SLOPES, SLOPE_FALLLINE, RESCUER_STEP
  */
 (function () {
   "use strict";
 
   const NS = "http://www.w3.org/2000/svg";
+  const V = 1000;                       // viewBox size
+  const S = (v) => v * V;
 
-  // LavinMQurity palette (keep in sync with style.css :root)
   const C = {
-    snow:    "#F7FAF8",
-    glacier: "#D8EAF0",
-    frozen:  "#7CA7B0",
-    forest:  "#123B35",
-    muted:   "#4b6b63",
-    warn:    "#e0a24a",
-    signal:  "#FF7A3D",
+    snow: "#F7FAF8", glacier: "#D8EAF0", frozen: "#7CA7B0",
+    forest: "#123B35", soft: "#4B6B63", signal: "#FF7A3D", mist: "#EAF0EC",
   };
 
-  function el(name, attrs) {
+  // Mirrors of mqttutil.py (display only).
+  const LIFT_SLOPES = { L1: ["A", "B"], L2: ["B", "C"], L3: ["C", "D"], L4: ["D"] };
+  const unit = (x, y) => { const n = Math.hypot(x, y) || 1; return { x: x / n, y: y / n }; };
+  const FALL = { A: unit(-0.35, 1), B: unit(-0.12, 1), C: unit(0.12, 1), D: unit(0.35, 1) };
+  const STEP = 0.05;                    // RESCUER_STEP
+
+  function el(name, attrs, text) {
     const n = document.createElementNS(NS, name);
     for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (text != null) n.textContent = text;
     return n;
   }
 
-  // Draw a map snapshot into an <svg> element. `size` is the svg pixel size.
-  function drawMap(svg, map, size) {
-    size = size || 420;
-    const S = (v) => v * size; // normalized -> pixels
-    // Clear.
-    while (svg.firstChild) svg.removeChild(svg.firstChild);
-    svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
+  function slopeLine(slope, lifts) {
+    const serving = lifts.filter((l) => (LIFT_SLOPES[l.lift] || []).includes(slope));
+    if (!serving.length) return null;
+    const sx = serving.reduce((a, l) => a + l.x, 0) / serving.length;
+    const sy = serving.reduce((a, l) => a + l.y, 0) / serving.length + 0.04;
+    const d = FALL[slope];
+    let t = (0.93 - sy) / d.y;
+    if (d.x < 0) t = Math.min(t, (sx - 0.07) / -d.x);
+    if (d.x > 0) t = Math.min(t, (0.93 - sx) / d.x);
+    return { x1: sx, y1: sy, x2: sx + d.x * t, y2: sy + d.y * t };
+  }
 
+  function inCone(px, py, c) {
+    const vx = px - c.apex.x, vy = py - c.apex.y;
+    const d = Math.hypot(vx, vy);
+    if (d > c.length) return false;
+    if (d < 1e-6) return true;
+    const cos = (vx * c.dir.x + vy * c.dir.y) / d;
+    return cos >= Math.cos((c.half_angle_deg || 28) * Math.PI / 180);
+  }
+
+  /* Read-only analysis for one rescuer.
+     Returns { coneCells, openCells, coverage (0..1 | null), me, target, steps, dir, forName } */
+  function analyze(map, meId) {
+    const out = { coverage: null, me: null, target: null, steps: null, dir: null, forName: null };
+    if (!map) return out;
+    const n = map.grid_n || 24;
+    const covered = new Set((map.covered || []).map(([x, y]) => x + "," + y));
+    const cones = map.cones || [];
+    const rescuers = map.rescuers || [];
+    out.me = rescuers.find((r) => r.id === meId) || null;
+
+    const coneCells = [], open = [];
+    if (cones.length) {
+      for (let gx = 0; gx < n; gx++) for (let gy = 0; gy < n; gy++) {
+        const cx = (gx + 0.5) / n, cy = (gy + 0.5) / n;
+        const cone = cones.find((c) => inCone(cx, cy, c));
+        if (!cone) continue;
+        coneCells.push([gx, gy]);
+        if (!covered.has(gx + "," + gy)) open.push({ x: cx, y: cy, pass: cone.pass });
+      }
+      out.coverage = coneCells.length ? (coneCells.length - open.length) / coneCells.length : null;
+    }
+    out.coneCells = coneCells.length; out.openCells = open.length;
+
+    if (out.me && open.length) {
+      const others = rescuers.filter((r) => r.id !== meId);
+      let best = null, bestScore = Infinity;
+      for (const c of open) {
+        const dMe = Math.abs(c.x - out.me.x) + Math.abs(c.y - out.me.y);
+        const dOther = others.reduce((m, r) => Math.min(m, Math.abs(c.x - r.x) + Math.abs(c.y - r.y)), Infinity);
+        const score = dMe + (dOther < dMe ? 0.25 : 0);   // leave it to a closer teammate
+        if (score < bestScore) { bestScore = score; best = c; }
+      }
+      out.target = best;
+      const dx = Math.round((best.x - out.me.x) / STEP);
+      const dy = Math.round((best.y - out.me.y) / STEP);
+      out.steps = { dx, dy };
+      if (dx === 0 && dy === 0) out.dir = null;
+      else if (Math.abs(dy) >= Math.abs(dx)) out.dir = dy > 0 ? "down" : "up";
+      else out.dir = dx > 0 ? "right" : "left";
+      const pin = (map.pins || []).find((p) => p.pass === best.pass);
+      out.forName = pin ? pin.name : best.pass;
+      out.forPass = best.pass;
+    }
+    return out;
+  }
+
+  /* drawMap(svg, map, opts)
+     opts.me      — rescuer id to highlight as "you"
+     opts.target  — {x,y} to mark as the suggested next sweep
+     (a 3rd numeric arg is accepted for backwards compatibility and ignored) */
+  function drawMap(svg, map, opts) {
+    opts = (opts && typeof opts === "object") ? opts : {};
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    svg.setAttribute("viewBox", `0 0 ${V} ${V}`);
+    svg.removeAttribute("width"); svg.removeAttribute("height");
     if (!map) return;
 
     const n = map.grid_n || 24;
-    const cell = size / n;
+    const cell = V / n;
+    const lifts = map.lifts || [];
 
-    // --- stylized slope face (a shaped region, not real geodata) ---
-    svg.appendChild(el("rect", {
-      x: 0, y: 0, width: size, height: size,
-      fill: C.snow, stroke: C.frozen, "stroke-width": 1, rx: 10,
-    }));
-    // A soft snow-field wedge for a bit of shape/polish.
-    svg.appendChild(el("polygon", {
-      points: `${S(0.08)},${S(0.08)} ${S(0.92)},${S(0.14)} ${S(0.98)},${S(0.95)} ${S(0.03)},${S(0.9)}`,
-      fill: C.glacier, stroke: C.frozen, "stroke-width": 1,
-    }));
+    // Field
+    svg.appendChild(el("rect", { x: 0, y: 0, width: V, height: V, fill: C.snow }));
+    const grid = el("g", { stroke: C.frozen, "stroke-opacity": 0.16, "stroke-width": 1 });
+    for (let i = 1; i < n; i++) {
+      grid.appendChild(el("line", { x1: i * cell, y1: 0, x2: i * cell, y2: V }));
+      grid.appendChild(el("line", { x1: 0, y1: i * cell, x2: V, y2: i * cell }));
+    }
+    svg.appendChild(grid);
 
-    // --- covered (searched) cells: frozen ~0.5 opacity, boxy, no blur ---
-    (map.covered || []).forEach(([gx, gy]) => {
-      svg.appendChild(el("rect", {
-        x: gx * cell, y: gy * cell, width: cell, height: cell,
-        fill: C.frozen, "fill-opacity": 0.5,
+    // Slope runs
+    ["A", "B", "C", "D"].forEach((s) => {
+      const ln = slopeLine(s, lifts);
+      if (!ln) return;
+      const hit = map.slope === s;
+      svg.appendChild(el("line", {
+        x1: S(ln.x1), y1: S(ln.y1), x2: S(ln.x2), y2: S(ln.y2),
+        stroke: hit ? C.signal : C.glacier, "stroke-opacity": hit ? 0.2 : 1,
+        "stroke-width": 92, "stroke-linecap": "round",
       }));
+      if (hit) svg.appendChild(el("line", {
+        x1: S(ln.x1), y1: S(ln.y1), x2: S(ln.x2), y2: S(ln.y2),
+        stroke: C.signal, "stroke-width": 3, "stroke-dasharray": "10 10",
+      }));
+      const lx = S(ln.x2), ly = S(ln.y2) + 4;
+      if (hit) svg.appendChild(el("circle", { cx: lx, cy: ly - 12, r: 30, fill: C.signal }));
+      svg.appendChild(el("text", {
+        x: lx, y: ly, "text-anchor": "middle", class: "t-slope",
+        "font-size": 40, fill: C.forest,
+      }, s));
     });
 
-    // --- likely-burial cones (warm translucent wedges) ---
+    // Searched cells
+    const cov = el("g", { fill: C.frozen, "fill-opacity": 0.42 });
+    (map.covered || []).forEach(([gx, gy]) => {
+      cov.appendChild(el("rect", { x: gx * cell, y: gy * cell, width: cell + 0.5, height: cell + 0.5 }));
+    });
+    svg.appendChild(cov);
+
+    // Likely-burial cones
     (map.cones || []).forEach((c) => {
-      const ax = c.apex.x, ay = c.apex.y;
       const half = (c.half_angle_deg || 28) * Math.PI / 180;
       const base = Math.atan2(c.dir.y, c.dir.x);
       const L = c.length;
-      const p1x = ax + Math.cos(base - half) * L;
-      const p1y = ay + Math.sin(base - half) * L;
-      const p2x = ax + Math.cos(base + half) * L;
-      const p2y = ay + Math.sin(base + half) * L;
-      svg.appendChild(el("polygon", {
-        points: `${S(ax)},${S(ay)} ${S(p1x)},${S(p1y)} ${S(p2x)},${S(p2y)}`,
-        fill: C.warn, "fill-opacity": 0.22, stroke: C.warn,
-        "stroke-opacity": 0.5, "stroke-width": 1,
+      const p1 = { x: c.apex.x + Math.cos(base - half) * L, y: c.apex.y + Math.sin(base - half) * L };
+      const p2 = { x: c.apex.x + Math.cos(base + half) * L, y: c.apex.y + Math.sin(base + half) * L };
+      const r = S(L);
+      svg.appendChild(el("path", {
+        d: `M${S(c.apex.x)},${S(c.apex.y)} L${S(p1.x)},${S(p1.y)} A${r},${r} 0 0 1 ${S(p2.x)},${S(p2.y)} Z`,
+        fill: C.signal, "fill-opacity": 0.14, stroke: C.signal, "stroke-width": 2.5,
+        "stroke-dasharray": "8 7", "stroke-linejoin": "round",
       }));
     });
 
-    // --- lift markers ---
-    (map.lifts || []).forEach((lf) => {
+    // Lifts
+    lifts.forEach((lf) => {
+      const x = S(lf.x), y = S(lf.y);
       svg.appendChild(el("rect", {
-        x: S(lf.x) - 5, y: S(lf.y) - 5, width: 10, height: 10,
-        fill: C.muted, stroke: C.forest, "stroke-width": 1, rx: 2,
-        transform: `rotate(45 ${S(lf.x)} ${S(lf.y)})`,
+        x: x - 11, y: y - 11, width: 22, height: 22, rx: 4,
+        fill: C.forest, transform: `rotate(45 ${x} ${y})`,
       }));
-      const t = el("text", {
-        x: S(lf.x) + 9, y: S(lf.y) + 4, fill: C.muted, "font-size": 11,
-      });
-      t.textContent = lf.lift;
-      svg.appendChild(t);
+      svg.appendChild(el("text", { x: x, y: y - 22, "text-anchor": "middle", "font-size": 22, fill: C.forest, class: "halo" }, lf.lift));
     });
 
-    // --- rescuer trails + dots (per-rescuer color assigned by central) ---
+    // Suggested target
+    if (opts.target) {
+      const tx = S(opts.target.x), ty = S(opts.target.y);
+      svg.appendChild(el("circle", {
+        cx: tx, cy: ty, r: 30, fill: "none", stroke: C.forest, "stroke-width": 3,
+        "stroke-dasharray": "8 4", class: "target",
+      }));
+      svg.appendChild(el("circle", { cx: tx, cy: ty, r: 4, fill: C.forest }));
+    }
+
+    // Skier pins
+    (map.pins || []).forEach((p) => {
+      const x = S(p.x), y = S(p.y);
+      if (p.found) {
+        svg.appendChild(el("circle", { cx: x, cy: y, r: 11, fill: C.forest, stroke: C.snow, "stroke-width": 3 }));
+      } else {
+        if (p.state === "HELP") svg.appendChild(el("circle", { cx: x, cy: y, r: 22, fill: "none", stroke: C.signal, "stroke-width": 4 }));
+        svg.appendChild(el("circle", { cx: x, cy: y, r: 13, fill: C.signal, stroke: C.forest, "stroke-width": 3 }));
+      }
+    });
+    // Pin labels: stack per lift so they don't overlap
+    const byPos = {};
+    (map.pins || []).filter((p) => !p.found).forEach((p) => {
+      const k = p.x.toFixed(3) + "," + p.y.toFixed(3);
+      (byPos[k] = byPos[k] || []).push(p);
+    });
+    Object.values(byPos).forEach((group) => {
+      group.forEach((p, i) => {
+        svg.appendChild(el("text", {
+          x: S(p.x) + 22, y: S(p.y) + 30 + i * 24, "font-size": 20, fill: C.forest, class: "halo",
+        }, p.pass + (p.state === "HELP" ? " HELP" : "")));
+      });
+    });
+
+    // Rescuers
     (map.rescuers || []).forEach((r) => {
       const trail = r.trail || [];
       if (trail.length > 1) {
-        const pts = trail.map((p) => `${S(p.x)},${S(p.y)}`).join(" ");
         svg.appendChild(el("polyline", {
-          points: pts, fill: "none", stroke: r.color,
-          "stroke-opacity": 0.7, "stroke-width": 2,
+          points: trail.map((p) => `${S(p.x)},${S(p.y)}`).join(" "),
+          fill: "none", stroke: r.color, "stroke-opacity": 0.6, "stroke-width": 5,
+          "stroke-linecap": "round", "stroke-linejoin": "round",
         }));
       }
-      svg.appendChild(el("circle", {
-        cx: S(r.x), cy: S(r.y), r: 7, fill: r.color,
-        stroke: C.snow, "stroke-width": 2,
-      }));
-      const t = el("text", {
-        x: S(r.x) + 9, y: S(r.y) - 7, fill: r.color, "font-size": 11,
-        "font-weight": 700,
-      });
-      t.textContent = r.id;
-      svg.appendChild(t);
+      const x = S(r.x), y = S(r.y), me = opts.me === r.id;
+      if (me) svg.appendChild(el("circle", { cx: x, cy: y, r: 30, fill: "none", stroke: r.color, "stroke-width": 4, class: "me-ring" }));
+      svg.appendChild(el("circle", { cx: x, cy: y, r: me ? 17 : 14, fill: r.color, stroke: C.forest, "stroke-width": 3 }));
+      svg.appendChild(el("text", {
+        x: x, y: y - (me ? 28 : 24), "text-anchor": "middle", "font-size": 22,
+        "font-weight": 700, fill: C.forest, class: "halo",
+      }, me ? "You" : r.id));
     });
 
-    // --- skier pins (signal orange = on-list "last seen here", muted = found) ---
-    (map.pins || []).forEach((p) => {
-      const color = p.found ? C.muted : C.signal;
-      svg.appendChild(el("circle", {
-        cx: S(p.x), cy: S(p.y), r: 6, fill: color,
-        stroke: C.snow, "stroke-width": 2,
-      }));
-      const t = el("text", {
-        x: S(p.x) + 8, y: S(p.y) + 4, fill: color, "font-size": 11,
-      });
-      t.textContent = p.pass;
-      svg.appendChild(t);
-    });
+    svg.appendChild(el("text", { x: 18, y: V - 18, "font-size": 18, fill: C.soft }, "Stylized slope · not to scale"));
   }
 
-  window.LavinvilleMap = { drawMap };
+  window.LavinvilleMap = { drawMap, analyze, STEP };
 })();

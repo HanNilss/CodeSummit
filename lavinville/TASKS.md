@@ -49,3 +49,5 @@ population is now **3 no-app skiers (N01–N03) + 12 sim app-skiers (S01…) + j
 - Broker is the local ./opt LavinMQ (no Docker). Start with `../../start.sh`.
 - Run from the `lavinville/` folder so `mqttutil` imports cleanly.
 - Use the venv at `/home/henrique/LavinMQ/.venv` (has paho-mqtt 2.1.0); `pip install -r requirements.txt` adds Flask + qrcode.
+- UI redesign (Person 3): templates/ + static/ restyled to LavinMQurity brand — no route, variable or topic changes.
+- [ ] Suggestion for central (Person 1): the dashboard shows `Guest P01` / `Skier S01` because `_skier()` only knows seed names. Passing the phone's name (from `/join?name=` / `sim_name()`) into `skiers[pid]["name"]` would show real names everywhere (Person 1)

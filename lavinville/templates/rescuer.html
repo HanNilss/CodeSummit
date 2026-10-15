@@ -1,90 +1,155 @@
 {% extends "base.html" %}
-{% block title %}Lavinville — Rescuer {{ rescuer_id }}{% endblock %}
-{% block subtitle %}Rescuer · {{ rescuer_id }}{% endblock %}
-{% block content %}
+{% block title %}LavinMQurity — Rescuer {{ rescuer_id }}{% endblock %}
+{% block body_class %}phone-body{% endblock %}
+{% block body %}
+<div class="phone">
+  <header class="ph-hdr">
+    <img src="{{ url_for('static', filename='logo-reversed.png') }}" alt="LavinMQurity">
+    <span class="spacer"></span>
+    <span class="ph-chip"><i id="me-color"></i>Rescuer {{ rescuer_id }}</span>
+  </header>
 
-<div class="panel" id="idle-panel">
-  <p class="muted">No active incident. The search map appears here the moment an
-    avalanche is reported.</p>
+  <main class="ph-main">
+    <div class="res-status">
+      <h1 id="r-title">Standing by</h1>
+      <div class="meta" id="r-meta">No active incident</div>
+    </div>
+
+    <div class="res-map">
+      <svg id="map" class="map-svg" role="img" aria-label="Search map"></svg>
+      <div class="res-progress hidden" id="r-progress">
+        <span>Likely area searched</span>
+        <span class="bar"><i id="r-bar" style="width:0%"></i></span>
+        <b id="r-pct">0%</b>
+      </div>
+    </div>
+
+    <div class="ph-card nav-row">
+      <div class="guide" id="guide">
+        <small>Next sweep</small>
+        <b id="g-main">Get in position</b>
+        <span id="g-sub">Walk to the top of the slopes. A search area appears when an avalanche is reported.</span>
+      </div>
+      <div class="dpad" aria-label="Walk">
+        <button class="dpad-btn dpad-up" data-dir="up" aria-label="Walk uphill"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+        <button class="dpad-btn dpad-left" data-dir="left" aria-label="Walk left"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <span class="dpad-me"><i id="me-dot"></i></span>
+        <button class="dpad-btn dpad-right" data-dir="right" aria-label="Walk right"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+        <button class="dpad-btn dpad-down" data-dir="down" aria-label="Walk downhill"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+    </div>
+
+    <section class="ph-card hidden" id="victims-card">
+      <div class="card-h"><h2>Possibly caught</h2><span class="topic">patrol/found</span></div>
+      <ul class="victims" id="victims"></ul>
+    </section>
+
+    <p class="ph-note">Each step publishes your position on <span class="mono">rescuer/{{ rescuer_id }}/gps</span>. Hold a direction to keep walking, or use the arrow keys.</p>
+  </main>
 </div>
-
-<div class="panel" id="map-panel" style="display:none">
-  <h2 id="map-title">🔎 Search area</h2>
-  <div class="map-wrap">
-    <svg id="map" class="map-svg" width="420" height="420" aria-label="search map"></svg>
-  </div>
-  <div class="map-legend muted">
-    <span class="lg lg-cov"></span> searched
-    <span class="lg lg-pin"></span> last seen
-    <span class="lg lg-cone"></span> likely slide
-    <span class="lg lg-found"></span> found
-  </div>
-</div>
-
-<div class="panel" id="dpad-panel" style="display:none">
-  <strong>Walk the slope</strong>
-  <p class="muted" style="margin:6px 0">Each step sweeps the area around you. Gaps
-    stay dark until someone walks them.</p>
-  <div class="dpad">
-    <button class="btn dpad-btn dpad-up"    data-dir="up">▲</button>
-    <button class="btn dpad-btn dpad-left"  data-dir="left">◀</button>
-    <button class="btn dpad-btn dpad-right" data-dir="right">▶</button>
-    <button class="btn dpad-btn dpad-down"  data-dir="down">▼</button>
-  </div>
-</div>
-
-<div class="panel" id="caught-panel" style="display:none">
-  <h2>Possibly caught</h2>
-  <table>
-    <thead><tr><th>Pass</th><th>Name</th><th>State</th><th></th></tr></thead>
-    <tbody id="caught-rows"></tbody>
-  </table>
-</div>
-
 {% endblock %}
+
 {% block scripts %}
 <script src="{{ url_for('static', filename='map.js') }}"></script>
 <script>
-const RID = {{ rescuer_id|tojson }};
-const svg = document.getElementById("map");
+(() => {
+  const RID = {{ rescuer_id|tojson }};
+  const $ = (id) => document.getElementById(id);
+  const nice = (r) => r.name && r.name !== r.pass ? r.name : (String(r.pass).startsWith("P") ? `Guest ${r.pass}` : `Skier ${r.pass}`);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const STATE_TEXT = {HELP: "Needs help", SENT: "No reply", DELIVERED: "Delivered"};
+  const ARROW = {up: "↑", down: "↓", left: "←", right: "→"};
+  let confirmPass = null, confirmTimer = null, last = null;
 
-function render(d) {
-  const map = d.map || null;
-  const live = !!d.incident;
-  document.getElementById("idle-panel").style.display = live ? "none" : "";
-  document.getElementById("map-panel").style.display = live ? "" : "none";
-  document.getElementById("dpad-panel").style.display = live ? "" : "none";
-  document.getElementById("caught-panel").style.display = live ? "" : "none";
+  function render(d) {
+    last = d;
+    const map = d.map, live = !!d.incident;
+    const a = LavinvilleMap.analyze(map, RID);
+    const me = a.me;
+    if (me) { $("me-color").style.background = me.color; $("me-dot").style.background = me.color; }
 
-  if (!live) return;
+    LavinvilleMap.drawMap($("map"), map, {me: RID, target: live ? a.target : null});
 
-  document.getElementById("map-title").textContent =
-    `🔎 Search area — Slope ${d.incident.slope}`;
-  LavinvilleMap.drawMap(svg, map, 420);
+    $("r-title").textContent = live ? `Searching slope ${d.incident.slope}` : "Standing by";
+    $("r-meta").textContent = live ? `Lifts ${d.incident.lifts.join(", ")} · ${d.possibly_caught} possibly caught` : "No active incident";
 
-  const rows = (map && map.pins ? map.pins : []).filter(p => !p.found);
-  document.getElementById("caught-rows").innerHTML = rows.map(p =>
-    `<tr><td>${p.pass}</td><td>${p.name}</td>`+
-    `<td><span class="badge state-${p.state}">${p.state}</span></td>`+
-    `<td><button class="btn btn-ok" onclick="markFound('${p.pass}')">Found</button></td></tr>`
-  ).join("");
-}
+    // Coverage
+    $("r-progress").classList.toggle("hidden", !live || a.coverage == null);
+    if (a.coverage != null) {
+      const pct = Math.round(a.coverage * 100);
+      $("r-bar").style.width = pct + "%"; $("r-pct").textContent = pct + "%";
+    }
 
-function markFound(pass) {
-  const fd = new URLSearchParams(); fd.set("pass", pass);
-  fetch("/found", {method:"POST", body:fd});
-}
+    // Guidance
+    const g = $("guide");
+    g.classList.remove("is-done");
+    document.querySelectorAll(".dpad-btn").forEach((b) => b.classList.toggle("is-hint", live && a.dir === b.dataset.dir));
+    if (!live) {
+      $("g-main").textContent = "Get in position";
+      $("g-sub").textContent = "A search area appears here when an avalanche is reported.";
+    } else if (a.target && a.steps) {
+      const {dx, dy} = a.steps, parts = [];
+      if (dy) parts.push(`${Math.abs(dy)} ${dy > 0 ? ARROW.down : ARROW.up}`);
+      if (dx) parts.push(`${Math.abs(dx)} ${dx > 0 ? ARROW.right : ARROW.left}`);
+      $("g-main").textContent = parts.length ? parts.join("  ") : "Sweep here";
+      $("g-sub").textContent = `Closest unsearched spot where ${nice({name: a.forName, pass: a.forPass})} may be buried.`;
+    } else if (a.coverage != null) {
+      g.classList.add("is-done");
+      $("g-main").textContent = "Likely area covered";
+      $("g-sub").textContent = "Probe the pins that are still orange, or widen the search.";
+    } else {
+      $("g-main").textContent = "No likely areas";
+      $("g-sub").textContent = "Everyone exposed is safe or found.";
+    }
 
-function walk(dir) {
-  const fd = new URLSearchParams(); fd.set("dir", dir);
-  fetch(`/rescuer/${RID}/walk`, {method:"POST", body:fd});
-}
+    // Victims
+    const rows = (map?.pins || []).filter((p) => !p.found)
+      .sort((x, y) => (x.state === "HELP" ? -1 : 0) - (y.state === "HELP" ? -1 : 0));
+    $("victims-card").classList.toggle("hidden", !live);
+    $("victims").innerHTML = rows.length ? rows.map((p) => {
+      const c = confirmPass === p.pass;
+      return `<li class="victim"><span class="name">${esc(nice(p))}</span>` +
+        `<button class="btn btn-sm ${c ? "is-confirm" : "btn-primary"}" data-pass="${esc(p.pass)}">${c ? "Tap to confirm" : "Mark found"}</button>` +
+        `<span class="sub"><span class="badge state-${p.state}">${STATE_TEXT[p.state] || p.state}</span>${esc(p.pass)}</span></li>`;
+    }).join("") : `<li class="empty">Nobody left on the list.</li>`;
+  }
 
-document.querySelectorAll(".dpad-btn").forEach(b => {
-  b.addEventListener("click", () => walk(b.dataset.dir));
-});
+  // Found: two taps so a stray touch on a glove doesn't clear someone
+  $("victims").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-pass]");
+    if (!b) return;
+    const pass = b.dataset.pass;
+    if (confirmPass === pass) {
+      confirmPass = null; clearTimeout(confirmTimer);
+      fetch("/found", {method: "POST", body: new URLSearchParams({pass})});
+      b.disabled = true; b.textContent = "Marked";
+    } else {
+      confirmPass = pass; clearTimeout(confirmTimer);
+      confirmTimer = setTimeout(() => { confirmPass = null; last && render(last); }, 3000);
+      last && render(last);
+    }
+  });
 
-const es = new EventSource("/events");
-es.onmessage = (e) => render(JSON.parse(e.data));
+  // Walking: tap, hold to repeat, or arrow keys
+  function walk(dir) {
+    fetch(`/rescuer/${RID}/walk`, {method: "POST", body: new URLSearchParams({dir})});
+    if (navigator.vibrate) navigator.vibrate(8);
+  }
+  document.querySelectorAll(".dpad-btn").forEach((b) => {
+    let t = null;
+    const stop = () => { clearInterval(t); t = null; b.classList.remove("is-pressed"); };
+    b.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); b.classList.add("is-pressed");
+      walk(b.dataset.dir); t = setInterval(() => walk(b.dataset.dir), 220);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => b.addEventListener(ev, stop));
+    b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); walk(b.dataset.dir); } });
+  });
+  const KEYS = {ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", w: "up", s: "down", a: "left", d: "right"};
+  window.addEventListener("keydown", (e) => { if (KEYS[e.key]) { e.preventDefault(); walk(KEYS[e.key]); } });
+
+  const es = new EventSource("/events");
+  es.onmessage = (e) => render(JSON.parse(e.data));
+})();
 </script>
 {% endblock %}
