@@ -119,9 +119,57 @@
     const n = map.grid_n || 24;
     const cell = V / n;
     const lifts = map.lifts || [];
+    const slope = map.slope;
 
-    // Field
-    svg.appendChild(el("rect", { x: 0, y: 0, width: V, height: V, fill: C.snow }));
+    if (!slope) {
+      // Idle state: no incident, so there is no affected slope to show.
+      svg.setAttribute("viewBox", `0 0 ${V} ${V}`);
+      svg.appendChild(el("rect", { x: 0, y: 0, width: V, height: V, fill: C.snow }));
+      svg.appendChild(el("text", {
+        x: V / 2, y: V / 2 - 10, "text-anchor": "middle", "font-size": 44,
+        fill: C.soft, "font-weight": 700,
+      }, "No active incident"));
+      svg.appendChild(el("text", {
+        x: V / 2, y: V / 2 + 40, "text-anchor": "middle", "font-size": 24, fill: C.soft,
+      }, "The affected slope appears here when an avalanche is triggered."));
+      return;
+    }
+
+    // --- Zoom the view to ONLY the affected slope ---
+    // Frame the viewBox tightly around the affected slope's run, its pins and
+    // cone fan, so the hit slope fills the map and the other runs fall outside
+    // the view. Everything (coverage, pins, cones, rescuers) keeps central's
+    // real coords; we only change what part of the field is visible.
+    const affectedLine = slopeLine(slope, lifts);
+    const pts = [];
+    if (affectedLine) pts.push({ x: affectedLine.x1, y: affectedLine.y1 }, { x: affectedLine.x2, y: affectedLine.y2 });
+    (map.pins || []).forEach((p) => pts.push({ x: p.x, y: p.y }));
+    (map.cones || []).forEach((c) => {
+      const base = Math.atan2(c.dir.y, c.dir.x);
+      const half = (c.half_angle_deg || 28) * Math.PI / 180;
+      pts.push({ x: c.apex.x, y: c.apex.y });
+      pts.push({ x: c.apex.x + Math.cos(base - half) * c.length, y: c.apex.y + Math.sin(base - half) * c.length });
+      pts.push({ x: c.apex.x + Math.cos(base + half) * c.length, y: c.apex.y + Math.sin(base + half) * c.length });
+    });
+    (map.rescuers || []).forEach((r) => pts.push({ x: r.x, y: r.y }));
+
+    let minX = 0.15, minY = 0.05, maxX = 0.85, maxY = 0.95;   // fallback box
+    if (pts.length) {
+      minX = Math.min(...pts.map((p) => p.x)); maxX = Math.max(...pts.map((p) => p.x));
+      minY = Math.min(...pts.map((p) => p.y)); maxY = Math.max(...pts.map((p) => p.y));
+    }
+    // Pad and keep a square aspect so the slope isn't stretched.
+    const padX = Math.max(0.12, (maxX - minX) * 0.3);
+    const padY = Math.max(0.12, (maxY - minY) * 0.3);
+    minX -= padX; maxX += padX; minY -= padY; maxY += padY;
+    const side = Math.max(maxX - minX, maxY - minY);
+    const cx0 = (minX + maxX) / 2, cy0 = (minY + maxY) / 2;
+    minX = cx0 - side / 2; minY = cy0 - side / 2;
+    const vb = { x: S(minX), y: S(minY), s: S(side) };
+    svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.s} ${vb.s}`);
+
+    // Field (cover the zoomed region generously).
+    svg.appendChild(el("rect", { x: vb.x - V, y: vb.y - V, width: vb.s + 2 * V, height: vb.s + 2 * V, fill: C.snow }));
     const grid = el("g", { stroke: C.frozen, "stroke-opacity": 0.16, "stroke-width": 1 });
     for (let i = 1; i < n; i++) {
       grid.appendChild(el("line", { x1: i * cell, y1: 0, x2: i * cell, y2: V }));
@@ -129,27 +177,27 @@
     }
     svg.appendChild(grid);
 
-    // Slope runs
-    ["A", "B", "C", "D"].forEach((s) => {
-      const ln = slopeLine(s, lifts);
-      if (!ln) return;
-      const hit = map.slope === s;
+    // The affected slope run only — big and highlighted.
+    if (affectedLine) {
+      const ln = affectedLine;
       svg.appendChild(el("line", {
         x1: S(ln.x1), y1: S(ln.y1), x2: S(ln.x2), y2: S(ln.y2),
-        stroke: hit ? C.signal : C.glacier, "stroke-opacity": hit ? 0.2 : 1,
-        "stroke-width": 92, "stroke-linecap": "round",
+        stroke: C.signal, "stroke-opacity": 0.18, "stroke-width": 150, "stroke-linecap": "round",
       }));
-      if (hit) svg.appendChild(el("line", {
+      svg.appendChild(el("line", {
         x1: S(ln.x1), y1: S(ln.y1), x2: S(ln.x2), y2: S(ln.y2),
-        stroke: C.signal, "stroke-width": 3, "stroke-dasharray": "10 10",
+        stroke: C.signal, "stroke-width": 4, "stroke-dasharray": "12 12",
       }));
-      const lx = S(ln.x2), ly = S(ln.y2) + 4;
-      if (hit) svg.appendChild(el("circle", { cx: lx, cy: ly - 12, r: 30, fill: C.signal }));
+      svg.appendChild(el("circle", { cx: S(ln.x1), cy: S(ln.y1) - 6, r: 44, fill: C.signal }));
       svg.appendChild(el("text", {
-        x: lx, y: ly, "text-anchor": "middle", class: "t-slope",
-        "font-size": 40, fill: C.forest,
-      }, s));
-    });
+        x: S(ln.x1), y: S(ln.y1) + 12, "text-anchor": "middle", class: "t-slope",
+        "font-size": 54, "font-weight": 800, fill: C.snow,
+      }, slope));
+      svg.appendChild(el("text", {
+        x: S(ln.x2), y: S(ln.y2) + 50, "text-anchor": "middle", "font-size": 30,
+        fill: C.soft, "font-weight": 700,
+      }, "SLOPE " + slope));
+    }
 
     // Searched cells
     const cov = el("g", { fill: C.frozen, "fill-opacity": 0.42 });
@@ -173,8 +221,8 @@
       }));
     });
 
-    // Lifts
-    lifts.forEach((lf) => {
+    // Lifts — only the ones that serve the affected slope.
+    lifts.filter((lf) => (LIFT_SLOPES[lf.lift] || []).includes(slope)).forEach((lf) => {
       const x = S(lf.x), y = S(lf.y);
       svg.appendChild(el("rect", {
         x: x - 11, y: y - 11, width: 22, height: 22, rx: 4,
