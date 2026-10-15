@@ -1,73 +1,133 @@
 /* Lavinville shared styles — owned by Person 3 (graphical profile).
-   Starting point: a clean alpine look. Flesh out as the views land. */
+   LavinMQurity — Visual Identity / Field Guide 03.
+   "Northern by nature. Clear by design."
+
+   Light, snow-based theme. The :root color tokens are REPLACED with the
+   Field Guide 03 palette; every existing component class name is REUSED
+   (not renamed) so the templates stay valid — only token values and a few
+   component rules change.
+
+   Color-usage rules (hard):
+   - Forest text on snow / glacier / orange backgrounds.
+   - Snow text on forest backgrounds.
+   - NEVER orange text on snow. Signal orange is a background/fill for
+     attention and action only, used sparingly (~3%).
+   - The .state-* roll-call color language is kept visually distinct from any
+     avalanche forecast-scale (number + label) presentation. */
 
 :root {
-  --bg: #0e1726;
-  --panel: #16223a;
-  --ink: #e8eef7;
-  --muted: #93a4bd;
-  --line: #26354f;
-  --accent: #4ea3ff;
-  --danger: #ff5a5f;
-  --warn: #ffb02e;
-  --ok: #37d67a;
+  /* LavinMQurity palette (Field Guide 03) */
+  --forest:  #123B35;  /* Primary   — logos & navigation      ~50% */
+  --snow:    #F7FAF8;  /* Base      — page background          ~30% */
+  --glacier: #D8EAF0;  /* Secondary — calm panel surfaces      ~12% */
+  --frozen:  #7CA7B0;  /* Support   — lines & borders           ~5% */
+  --signal:  #FF7A3D;  /* Accent    — attention & action only   ~3% */
+
+  /* Existing token names remapped onto the palette (do NOT rename) */
+  --bg:     var(--snow);     /* was #0e1726 — page background          */
+  --panel:  var(--glacier);  /* was #16223a — calm panel surface       */
+  --ink:    var(--forest);   /* was #e8eef7 — default text, forest ink */
+  --muted:  #4b6b63;         /* was #93a4bd — desaturated forest       */
+  --line:   var(--frozen);   /* was #26354f — lines & borders          */
+  --accent: var(--signal);   /* was #4ea3ff — action accent            */
+
+  /* Semantic helpers derived from the palette */
+  --danger: var(--signal);   /* highest-attention fill (HELP, trigger) */
+  --warn:   #e0a24a;         /* warm support tone, forest-legible      */
+  --ok:     var(--forest);   /* calm "safe" — forest, not a bright hue */
+
+  /* Font stacks (actual Google Fonts <link> tags live in base.html, task 2) */
+  --font-display: "Barlow Condensed", Impact, system-ui, sans-serif;
+  --font-body:    Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono:    "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace;
 }
 
 * { box-sizing: border-box; }
 
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-  background: var(--bg);
-  color: var(--ink);
+  font-family: var(--font-body);
+  background: var(--bg);   /* snow */
+  color: var(--ink);       /* forest text on snow */
 }
 
+/* Topbar: forest background with snow text (snow-on-forest) */
 .topbar {
   display: flex; align-items: baseline; gap: 12px;
   padding: 14px 20px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
+  background: var(--forest);
+  color: var(--snow);
+  border-bottom: 1px solid var(--forest);
 }
-.brand { font-size: 20px; font-weight: 700; }
-.tag { color: var(--muted); font-size: 14px; }
+.brand {
+  font-family: var(--font-display);
+  font-size: 20px; font-weight: 700;
+  color: var(--snow);
+}
+.tag { color: rgba(247, 250, 248, 0.72); font-size: 14px; } /* muted snow on forest */
 
 .wrap { max-width: 1000px; margin: 0 auto; padding: 20px; }
 
+/* Panel: glacier surface with frozen borders, forest text */
 .panel {
-  background: var(--panel);
-  border: 1px solid var(--line);
+  background: var(--glacier);
+  border: 1px solid var(--frozen);
   border-radius: 12px;
   padding: 16px;
   margin-bottom: 16px;
+  color: var(--ink);
 }
 
-h1, h2 { margin: 0 0 12px; }
+h1, h2 { margin: 0 0 12px; font-family: var(--font-body); color: var(--ink); }
+h1 { font-family: var(--font-display); font-weight: 700; }
+
+/* Reusable field-data class: scan ages, pass IDs, lift identifiers, wind,
+   snow depth, coordinates, counts. Forest ink on light. */
+.mono {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  color: var(--ink);
+}
 
 table { width: 100%; border-collapse: collapse; }
-th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--frozen); }
 th { color: var(--muted); font-weight: 600; font-size: 13px; }
 
+/* Buttons. Default is a calm glacier/forest treatment; Signal orange is kept
+   for the primary attention/action button only. */
 .btn {
   display: inline-block; cursor: pointer;
-  border: 1px solid var(--line); border-radius: 8px;
-  padding: 8px 14px; background: #1d2c47; color: var(--ink);
+  border: 1px solid var(--frozen); border-radius: 8px;
+  padding: 8px 14px; background: var(--glacier); color: var(--ink);
+  font-family: var(--font-body);
   font-size: 14px; text-decoration: none;
 }
-.btn:hover { border-color: var(--accent); }
-.btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
-.btn-ok { background: var(--ok); border-color: var(--ok); color: #06351d; }
+.btn:hover { border-color: var(--forest); }
 
+/* Primary action / avalanche trigger — Signal orange fill with snow text.
+   Orange is a fill here, never a text color on snow. */
+.btn-danger { background: var(--signal); border-color: var(--signal); color: var(--snow); }
+.btn-danger:hover { border-color: var(--forest); }
+
+/* "I'm safe" — calmer forest/glacier treatment so attention stays on orange. */
+.btn-ok { background: var(--forest); border-color: var(--forest); color: var(--snow); }
+.btn-ok:hover { border-color: var(--frozen); }
+
+/* Roll-call status badges. Distinct from the avalanche forecast scale.
+   Hierarchy preserved: HELP (highest attention, Signal orange) → SENT → DELIVERED,
+   with SAFE / FOUND calmer (forest / frozen / muted). */
 .badge { padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-.state-HELP { background: var(--danger); color: #fff; }
-.state-SENT { background: var(--warn); color: #3a2600; }
-.state-DELIVERED { background: var(--accent); color: #042343; }
-.state-SAFE { background: var(--ok); color: #06351d; }
-.state-FOUND { background: #6b7a93; color: #fff; }
+.state-HELP      { background: var(--signal); color: var(--snow); }   /* highest attention */
+.state-SENT      { background: var(--warn);   color: var(--forest); } /* warm, mid-attention */
+.state-DELIVERED { background: var(--glacier); color: var(--forest); border: 1px solid var(--frozen); }
+.state-SAFE      { background: var(--forest); color: var(--snow); }   /* calm, resolved */
+.state-FOUND     { background: var(--frozen); color: var(--forest); } /* calm, resolved */
 
-.big-number { font-size: 56px; font-weight: 800; line-height: 1; }
+/* Counters and secondary text — forest ink on light. */
+.big-number { font-family: var(--font-display); font-size: 56px; font-weight: 800; line-height: 1; color: var(--ink); }
 .muted { color: var(--muted); }
 
-/* ---- Task 13: searched-area map + rescuer d-pad ---- */
+/* ---- Task 13: searched-area map + rescuer d-pad (LavinMQurity palette) ---- */
 .map-wrap { display: flex; justify-content: center; }
 .map-svg {
   width: 100%; max-width: 420px; height: auto; aspect-ratio: 1 / 1;
@@ -76,15 +136,16 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
 .map-legend {
   display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
   margin-top: 10px; font-size: 13px;
+  color: var(--muted);
 }
 .lg {
   display: inline-block; width: 14px; height: 14px; border-radius: 3px;
   vertical-align: -2px; margin-right: 4px;
 }
-.lg-cov   { background: var(--ok); opacity: 0.6; }
-.lg-pin   { background: var(--danger); border-radius: 999px; }
-.lg-cone  { background: var(--warn); opacity: 0.5; }
-.lg-found { background: #6b7a93; border-radius: 999px; }
+.lg-cov   { background: var(--frozen); opacity: 0.6; }
+.lg-pin   { background: var(--signal); border-radius: 999px; }
+.lg-cone  { background: var(--warn); opacity: 0.55; }
+.lg-found { background: var(--muted); border-radius: 999px; }
 
 .dpad {
   display: grid;
@@ -100,4 +161,4 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
 .dpad-left  { grid-column: 1; grid-row: 2; }
 .dpad-right { grid-column: 3; grid-row: 2; }
 .dpad-down  { grid-column: 2; grid-row: 2; }
-.dpad-btn:active { border-color: var(--accent); background: #24375a; }
+.dpad-btn:active { border-color: var(--signal); background: var(--glacier); }

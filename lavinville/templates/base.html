@@ -4,11 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Lavinville{% endblock %}</title>
+  <!-- LavinMQurity typography: Barlow Condensed (display), Inter (body), IBM Plex Mono (field data).
+       Fallback stacks are declared in style.css; these links load the web fonts. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700&family=IBM+Plex+Mono:wght@500&family=Inter:wght@400;700&display=swap">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
   <header class="topbar">
-    <span class="brand">🏔️ Lavinville</span>
+    <span class="brand">
+      <img src="{{ url_for('static', filename='logo.png') }}" alt="LavinMQurity"
+           style="height:36px;width:auto;display:block"
+           onerror="this.style.display='none';this.nextElementSibling.style.display='inline'">
+      <span class="brand-fallback" style="display:none">LavinMQurity</span>
+    </span>
     <span class="tag">{% block subtitle %}Avalanche Safety{% endblock %}</span>
   </header>
   <main class="wrap">
