@@ -66,6 +66,10 @@ def rescuer_gps_topic(rescuer_id):
     return T_RESCUER_GPS.format(rescuer_id=rescuer_id)
 
 
+def rescuer_client_id(rescuer_id):
+    return f"rescuer-{rescuer_id}"
+
+
 def pass_from_topic(topic):
     """Extract the <pass> from skier/<pass>/<something> topics."""
     parts = topic.split("/")
@@ -148,6 +152,72 @@ def sim_name(i):
 
 # Static weather for the dashboard (not actively simulated).
 WEATHER = {"risk_level": 4, "wind": 12, "snow_cm": 30}
+
+
+# ---------------------------------------------------------------------------
+# Task 13 — rescuer searched-area map config
+# ---------------------------------------------------------------------------
+# The "affected hill" is a normalized 0..1 x 0..1 box. All map positions
+# (lifts, skier pins, rescuers, cones) live in this box; clients draw it into
+# whatever pixel size they like. (0,0) is top-left, (1,1) is bottom-right, so
+# "downhill" (toward the valley) means +y (growing y).
+#
+# This is a STYLIZED slope, not real geodata — no map tiles, no GPS fix. The
+# D-pad walk is the only movement; coverage/cones are first-order visual
+# estimates computed in central and shared over the broker + SSE.
+
+# Coarse coverage grid overlaid on the box (GRID_N x GRID_N cells).
+GRID_N = 24
+
+# Fixed position of each lift on the box. Lifts sit high (small y = uphill);
+# their served slopes run downhill from there. Hand-placed for a legible layout.
+LIFT_POS = {
+    "L1": {"x": 0.22, "y": 0.20},
+    "L2": {"x": 0.45, "y": 0.16},
+    "L3": {"x": 0.68, "y": 0.22},
+    "L4": {"x": 0.84, "y": 0.30},
+}
+
+# Per-slope fall-line (downhill) unit vectors on the box. All point generally
+# downhill (+y) with a sideways lean so slopes fan out across the face. These
+# are rough demo directions, NOT surveyed aspects.
+import math as _math
+
+def _unit(dx, dy):
+    n = _math.hypot(dx, dy) or 1.0
+    return {"x": dx / n, "y": dy / n}
+
+SLOPE_FALLLINE = {
+    "A": _unit(-0.35, 1.0),
+    "B": _unit(-0.12, 1.0),
+    "C": _unit(0.12, 1.0),
+    "D": _unit(0.35, 1.0),
+}
+
+# Likely-burial cone geometry (a first-order likely-area estimate, not physics).
+# Runout length scales with weather risk 1..5: length = BASE + risk * FACTOR.
+CONE_BASE_LEN = 0.10        # normalized box units
+CONE_RISK_FACTOR = 0.06     # per risk level (risk 5 -> 0.10 + 0.30 = 0.40)
+CONE_HALF_ANGLE_DEG = 28.0  # uncertainty half-angle of the wedge
+
+# Rescuer walk + coverage.
+RESCUER_STEP = 0.05         # box units moved per D-pad press
+RESCUER_RADIUS = 0.08       # cells within this radius of a rescuer are searched
+RESCUER_COLORS = ["#4ea3ff", "#ffb02e", "#37d67a", "#c77dff", "#ff5a5f"]
+
+
+def cone_runout(risk_level):
+    """Runout length for a given weather risk (1..5). Higher risk = longer."""
+    try:
+        risk = float(risk_level)
+    except (TypeError, ValueError):
+        risk = 3.0
+    return CONE_BASE_LEN + risk * CONE_RISK_FACTOR
+
+
+def rescuer_color(index):
+    """Distinct color for the index-th (0-based) rescuer."""
+    return RESCUER_COLORS[index % len(RESCUER_COLORS)]
 
 
 # ---------------------------------------------------------------------------

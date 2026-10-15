@@ -39,7 +39,11 @@ population is now **3 no-app skiers (N01–N03) + 12 sim app-skiers (S01…) + j
 
 ## Top stretch
 - [ ] T12 QR join: jury becomes a live skier (Person 2 · Person 3 template)
-- [ ] T13 Rescuer GPS searched-area map on /patrol (Person 2 sim · Person 3 map)
+- [x] T13 Rescuer searched-area map (QR join → R1…, D-pad walk over
+      `rescuer/<id>/gps`, central-owned swept coverage grid + risk-scaled
+      likely-burial cones, live on `/rescuer/<id>` phone + read-only `/patrol`,
+      all over LavinMQ) — in `central.py` + `rescuer.html`/`patrol.html` +
+      `static/map.js`. See `.agents/tasks/task13-rescuer-map/verification.md`.
 
 ## Team notes
 - Broker is the local ./opt LavinMQ (no Docker). Start with `../../start.sh`.

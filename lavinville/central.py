@@ -43,6 +43,15 @@ STATE_ORDER = {"HELP": 0, "SENT": 1, "DELIVERED": 2}
 _sse_subs = set()
 _pub = None       # central's publisher client
 
+# ---- Task 13: rescuer searched-area map state ----
+# Rescuers are ordinary MQTT clients (one per rescuer). The Flask walk route
+# PUBLISHES rescuer/<id>/gps; central learns the new position only by RECEIVING
+# that message on rescuer/+/gps (exactly like a real field device). Coverage and
+# cones are owned by central and pushed to every screen over the existing SSE.
+rescuers = {}       # id -> {id, color, x, y, trail:[{x,y}], client}
+covered = set()     # set of (gx, gy) grid cells that have been searched
+_next_rescuer = [1]
+
 
 def _skier(pass_id):
     s = skiers.get(pass_id)
@@ -133,6 +142,50 @@ def on_found(data):
     _notify()
 
 
+def on_rescuer_gps(rescuer_id, data):
+    """A rescuer walked a step. We only ever update position here, on RECEIVING
+    the gps message off the broker — never directly from the Flask route — so
+    the broker genuinely carries the rescuer telemetry. We then flip the swept
+    grid cells and push the new map state to every screen."""
+    if not rescuer_id:
+        return
+    x = data.get("x")
+    y = data.get("y")
+    if x is None or y is None:
+        return
+    with LOCK:
+        r = rescuers.get(rescuer_id)
+        if r is None:
+            # Rescuer may have been minted on another instance; track it anyway.
+            r = {"id": rescuer_id, "color": m.rescuer_color(len(rescuers)),
+                 "x": x, "y": y, "trail": [], "client": None}
+            rescuers[rescuer_id] = r
+        r["x"] = x
+        r["y"] = y
+        r["trail"].append({"x": x, "y": y})
+        if len(r["trail"]) > 400:  # keep the trail bounded for the demo
+            r["trail"] = r["trail"][-400:]
+        _mark_searched(x, y)
+    _notify()
+
+
+def _mark_searched(x, y):
+    """Flip every grid cell whose centre is within RESCUER_RADIUS of (x, y)."""
+    n = m.GRID_N
+    rad = m.RESCUER_RADIUS
+    # Only scan the band of cells near the rescuer, not the whole grid.
+    lo_i = max(0, int((x - rad) * n))
+    hi_i = min(n - 1, int((x + rad) * n))
+    lo_j = max(0, int((y - rad) * n))
+    hi_j = min(n - 1, int((y + rad) * n))
+    for gx in range(lo_i, hi_i + 1):
+        for gy in range(lo_j, hi_j + 1):
+            cx = (gx + 0.5) / n
+            cy = (gy + 0.5) / n
+            if (cx - x) ** 2 + (cy - y) ** 2 <= rad * rad:
+                covered.add((gx, gy))
+
+
 # ---------------------------------------------------------------------------
 # Incident logic
 # ---------------------------------------------------------------------------
@@ -148,6 +201,11 @@ def _create_incident(slope, ts):
         if is_active(s, now) and s["last_lift"] in lifts
         and (now - s["last_scan_ts"]) <= m.EXPOSURE_WINDOW
     ]
+
+    # Fresh search for the new incident: clear coverage + rescuer trails.
+    covered.clear()
+    for r in rescuers.values():
+        r["trail"] = [{"x": r["x"], "y": r["y"]}]
 
     rollcall.clear()
     for pid in exposed:
@@ -186,6 +244,77 @@ def _publish_112():
 # ---------------------------------------------------------------------------
 # Snapshots for templates (names per contract.md)
 # ---------------------------------------------------------------------------
+def _skier_box_pos(pass_id):
+    """Last-known map position of a skier = the box position of their last lift.
+    Falls back to the slope's lift if we somehow have no lift on file."""
+    lift = skiers.get(pass_id, {}).get("last_lift")
+    if lift is None and incident:
+        serving = incident.get("lifts") or []
+        lift = serving[0] if serving else None
+    pos = m.LIFT_POS.get(lift)
+    if pos is None:
+        return None
+    return {"x": pos["x"], "y": pos["y"]}
+
+
+def _cone_for(pass_id):
+    """Likely-burial cone for one possibly-caught skier.
+
+    A FIRST-ORDER likely-area estimate (NOT real avalanche physics): apex at the
+    skier's last-known position, pointing down the slope's fixed fall line, with
+    runout length scaled by weather risk and a fixed uncertainty half-angle."""
+    if not incident:
+        return None
+    apex = _skier_box_pos(pass_id)
+    if apex is None:
+        return None
+    slope = incident.get("slope")
+    direction = m.SLOPE_FALLLINE.get(slope)
+    if direction is None:
+        return None
+    length = m.cone_runout(weather.get("risk_level", 3))
+    return {
+        "pass": pass_id,
+        "apex": apex,
+        "dir": direction,
+        "length": length,
+        "half_angle_deg": m.CONE_HALF_ANGLE_DEG,
+    }
+
+
+def map_state():
+    """Searched-area map snapshot (Task 13), shared with every screen over SSE.
+    Central is the single source of truth; clients only draw what is here."""
+    rlist = [{"id": r["id"], "color": r["color"], "x": r["x"], "y": r["y"],
+              "trail": list(r["trail"])}
+             for r in sorted(rescuers.values(), key=lambda r: r["id"])]
+
+    pins, cones = [], []
+    if incident:
+        for pid, st in rollcall.items():
+            pos = _skier_box_pos(pid)
+            if pos is None:
+                continue
+            on_list = st in STATE_ORDER   # SENT/DELIVERED/HELP = still caught
+            pins.append({"pass": pid, "name": _skier(pid)["name"], "state": st,
+                         "x": pos["x"], "y": pos["y"], "found": not on_list})
+            if on_list:
+                cone = _cone_for(pid)
+                if cone:
+                    cones.append(cone)
+
+    return {
+        "grid_n": m.GRID_N,
+        "lifts": [{"lift": k, "x": v["x"], "y": v["y"]}
+                  for k, v in m.LIFT_POS.items()],
+        "slope": incident["slope"] if incident else None,
+        "rescuers": rlist,
+        "covered": [[gx, gy] for (gx, gy) in sorted(covered)],
+        "pins": pins,
+        "cones": cones,
+    }
+
+
 def dashboard_state():
     now = m.now_ts()
     all_ids = sorted(set(list(SEED.keys()) + list(skiers.keys())))
@@ -214,6 +343,8 @@ def dashboard_state():
         "breakdown": c,
         "caught_list": caught,
         "join_url": f"http://{m.lan_ip()}:8000/join",
+        "rescuer_join_url": f"http://{m.lan_ip()}:8000/rescuer/join",
+        "map": map_state(),
     }
 
 
@@ -238,6 +369,16 @@ def _on_message(_c, _u, msg):
         on_status(m.pass_from_topic(topic), data)
     elif topic == m.T_PATROL_FOUND:
         on_found(data)
+    elif topic.startswith("rescuer/") and topic.endswith("/gps"):
+        on_rescuer_gps(_rescuer_from_topic(topic), data)
+
+
+def _rescuer_from_topic(topic):
+    """Extract <id> from rescuer/<id>/gps."""
+    parts = topic.split("/")
+    if len(parts) == 3 and parts[0] == "rescuer" and parts[2] == "gps":
+        return parts[1]
+    return None
 
 
 def start_mqtt():
@@ -247,7 +388,8 @@ def start_mqtt():
     m.connect(client)
     client.subscribe([(m.T_LIFT_SCAN_SUB, 0), (m.T_WEATHER, 0),
                       (m.T_SENSOR_AVALANCHE, 0), (m.T_REPLY_SUB, 1),
-                      (m.T_STATUS_SUB, 1), (m.T_PATROL_FOUND, 0)])
+                      (m.T_STATUS_SUB, 1), (m.T_PATROL_FOUND, 0),
+                      (m.T_RESCUER_GPS_SUB, 0)])
     _pub = client
     print("[central] subscribed; listening on LavinMQ", flush=True)
 
@@ -325,6 +467,32 @@ class Phone:
                     sock.close()
             except Exception:
                 pass
+
+
+class Rescuer:
+    """A rescuer's field device: an ordinary MQTT client that publishes its
+    position on rescuer/<id>/gps every time the rescuer walks a step. Central has
+    no privileged channel to it — it learns new positions only by subscribing to
+    rescuer/+/gps, exactly like a real GPS tracker in the field."""
+
+    def __init__(self, rescuer_id, color, x=0.5, y=0.5):
+        self.id = rescuer_id
+        self.color = color
+        self.x = x
+        self.y = y
+        self.client = m.make_client(m.rescuer_client_id(rescuer_id))
+        m.connect(self.client)
+
+    def publish_gps(self):
+        """Publish the current position to the broker (central receives it)."""
+        m.publish_json(self.client, m.rescuer_gps_topic(self.id),
+                       {"id": self.id, "x": self.x, "y": self.y,
+                        # lat/lon kept for contract compatibility (box as geo).
+                        "lat": self.y, "lon": self.x, "ts": m.now_ts()})
+
+
+def _clamp01(v):
+    return 0.0 if v < 0.0 else (1.0 if v > 1.0 else v)
 
 
 phones = {}            # pass -> Phone  (sim app skiers + real joins)
@@ -469,6 +637,62 @@ def qr():
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return Response(buf.getvalue(), mimetype="image/png")
+
+
+# ---- rescuer searched-area map (Task 13) ----
+@app.route("/rescuer/join")
+def rescuer_join():
+    with LOCK:
+        rid = f"R{_next_rescuer[0]}"
+        _next_rescuer[0] += 1
+        color = m.rescuer_color(len(rescuers))
+        r = Rescuer(rid, color)
+        rescuers[rid] = {"id": rid, "color": color, "x": r.x, "y": r.y,
+                         "trail": [{"x": r.x, "y": r.y}], "client": r}
+        # Announce the starting position through the broker right away.
+        r.publish_gps()
+    print(f"[central] rescuer joined: {rid}", flush=True)
+    return redirect(url_for("rescuer_page", rescuer_id=rid))
+
+
+@app.route("/rescuer/qr")
+def rescuer_qr():
+    import io
+    import qrcode
+    url = f"http://{m.lan_ip()}:8000/rescuer/join"
+    img = qrcode.make(url)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return Response(buf.getvalue(), mimetype="image/png")
+
+
+@app.route("/rescuer/<rescuer_id>")
+def rescuer_page(rescuer_id):
+    with LOCK:
+        r = rescuers.get(rescuer_id)
+        name = rescuer_id if r else None
+    if r is None:
+        # Unknown id (e.g. after restart) — send them back to join a fresh one.
+        return redirect(url_for("rescuer_join"))
+    return render_template("rescuer.html", rescuer_id=rescuer_id)
+
+
+@app.route("/rescuer/<rescuer_id>/walk", methods=["POST"])
+def rescuer_walk(rescuer_id):
+    direction = request.form.get("dir")
+    step = m.RESCUER_STEP
+    deltas = {"up": (0, -step), "down": (0, step),
+              "left": (-step, 0), "right": (step, 0)}
+    with LOCK:
+        r = rescuers.get(rescuer_id)
+        if r and direction in deltas:
+            dx, dy = deltas[direction]
+            dev = r["client"]
+            dev.x = _clamp01(dev.x + dx)
+            dev.y = _clamp01(dev.y + dy)
+            # Only PUBLISH here; central updates its own state on RECEIVE.
+            dev.publish_gps()
+    return ("", 204)
 
 
 @app.route("/phone/<pass_id>")

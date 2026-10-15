@@ -66,3 +66,38 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
 
 .big-number { font-size: 56px; font-weight: 800; line-height: 1; }
 .muted { color: var(--muted); }
+
+/* ---- Task 13: searched-area map + rescuer d-pad ---- */
+.map-wrap { display: flex; justify-content: center; }
+.map-svg {
+  width: 100%; max-width: 420px; height: auto; aspect-ratio: 1 / 1;
+  border-radius: 10px;
+}
+.map-legend {
+  display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+  margin-top: 10px; font-size: 13px;
+}
+.lg {
+  display: inline-block; width: 14px; height: 14px; border-radius: 3px;
+  vertical-align: -2px; margin-right: 4px;
+}
+.lg-cov   { background: var(--ok); opacity: 0.6; }
+.lg-pin   { background: var(--danger); border-radius: 999px; }
+.lg-cone  { background: var(--warn); opacity: 0.5; }
+.lg-found { background: #6b7a93; border-radius: 999px; }
+
+.dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 72px);
+  grid-template-rows: repeat(2, 72px);
+  gap: 8px; justify-content: center; margin-top: 10px;
+}
+.dpad-btn {
+  font-size: 26px; display: flex; align-items: center; justify-content: center;
+  padding: 0; user-select: none; touch-action: manipulation;
+}
+.dpad-up    { grid-column: 2; grid-row: 1; }
+.dpad-left  { grid-column: 1; grid-row: 2; }
+.dpad-right { grid-column: 3; grid-row: 2; }
+.dpad-down  { grid-column: 2; grid-row: 2; }
+.dpad-btn:active { border-color: var(--accent); background: #24375a; }

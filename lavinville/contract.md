@@ -26,7 +26,7 @@ hard-code topic strings.
 | `patrol/incident` | central | patrol | `{incident, slope, lifts, missing:[pass,...]}` |
 | `patrol/found` | patrol | central | `{pass}` |
 | `ems/112/report` | central | 112 | `{text, counts}` |
-| `rescuer/<id>/gps` | rescuer sim | central | `{id, lat, lon, ts}` |
+| `rescuer/<id>/gps` | rescuer device | central | `{id, x, y, lat, lon, ts}` (x,y normalized 0..1 box pos; lat/lon mirror y/x for contract compat) |
 
 ### QoS / session notes
 - `skier/<pass>/alert` is published at **QoS 1**.
@@ -47,6 +47,23 @@ hard-code topic strings.
     and auto-answer alerts (mostly safe, some help) so the demo is lively.
   - Real people / jury **join via phone** → passes `P01…` (prefix `P`), each
     auto-scans so it is active and alertable.
+  - **Rescuers** join via QR → ids `R1, R2…`. Each is its own MQTT client
+    (`rescuer-<id>`) that publishes `rescuer/<id>/gps` on every walk step. Central
+    receives on `rescuer/+/gps`, owns the coverage grid + cones, and pushes map
+    state to all screens over SSE.
+
+## Rescuer searched-area map (Task 13)
+A stylized 0..1 × 0..1 box = "the affected hill" (config in `mqttutil.py`:
+`GRID_N`, `LIFT_POS`, `SLOPE_FALLLINE`, `RESCUER_STEP`, `RESCUER_RADIUS`,
+`CONE_BASE_LEN`, `CONE_RISK_FACTOR`, `CONE_HALF_ANGLE_DEG`, `RESCUER_COLORS`;
+helpers `cone_runout(risk)`, `rescuer_color(i)`, `rescuer_client_id(id)`).
+- **Coverage** is a coarse `GRID_N`×`GRID_N` swept grid; cells within
+  `RESCUER_RADIUS` of any rescuer flip to searched. Central-owned; gaps stay blank.
+- **Burial cone** per possibly-caught skier: a FIRST-ORDER likely-area estimate
+  (NOT physics). Apex = skier's last-known lift position; direction = the slope's
+  fixed `SLOPE_FALLLINE`; length = `CONE_BASE_LEN + risk*CONE_RISK_FACTOR` (longer
+  with higher weather risk); half-angle = `CONE_HALF_ANGLE_DEG`.
+- Coverage + rescuer trails reset on each new incident.
 - Roster is **seed data only** (the 3 no-app skiers); central keys state off
   whatever pass IDs appear, so sim skiers and joins need no central changes.
 
@@ -69,9 +86,9 @@ these variables. Person 3 owns the templates and relies on exactly these names.
 ### central.py — port 8000 (all-in-one in the demo)
 | Route | Template | Variables |
 |-------|----------|-----------|
-| `GET /` | `dashboard.html` | `weather` `{risk_level,wind,snow_cm}`; `passes_sold` (int); `active_now` (int); `skiers` (list of `{pass,name,last_lift,last_scan_age,active,status,lost_contact}`); `incident` (None or `{incident,slope,lifts}`); `possibly_caught` (int); `breakdown` `{HELP,SENT,DELIVERED,SAFE,FOUND}`; `caught_list` (list of `{pass,name,state,last_lift,last_scan_age}` sorted HELP→SENT→DELIVERED); `join_url` (str, LAN URL) |
+| `GET /` | `dashboard.html` | `weather` `{risk_level,wind,snow_cm}`; `passes_sold` (int); `active_now` (int); `skiers` (list of `{pass,name,last_lift,last_scan_age,active,status,lost_contact}`); `incident` (None or `{incident,slope,lifts}`); `possibly_caught` (int); `breakdown` `{HELP,SENT,DELIVERED,SAFE,FOUND}`; `caught_list` (list of `{pass,name,state,last_lift,last_scan_age}` sorted HELP→SENT→DELIVERED); `join_url` (str, LAN URL); `rescuer_join_url` (str, LAN URL); `map` (see map snapshot below) |
 | `POST /trigger` | — (publishes `resort/sensor/avalanche`) | form: `slope` |
-| `GET /patrol` | `patrol.html` | `incident`; `caught_list`; `lifts` (serving lifts); _(stretch: `rescuers`, `search_trail` for the GPS map)_ |
+| `GET /patrol` | `patrol.html` | `incident`; `caught_list`; `lifts` (serving lifts). Live map drawn from the SSE `map` field (read-only; auto-pops on incident) |
 | `POST /found` | — (publishes `patrol/found`) | form: `pass` |
 | `GET /112` | `112.html` | `report` `{text, counts:{exposed,safe,possibly_caught,needs_help}}`; `incident` |
 | `GET /events` | — (SSE stream of dashboard state as JSON) | — |
@@ -80,6 +97,25 @@ these variables. Person 3 owns the templates and relies on exactly these names.
 | `GET /phone/<pass>` | `phone.html` | `skier` `{pass,name,last_lift}`; `alert` (None or `{incident,slope,text}`); `state`; `reception` (bool); `no_app` (bool) |
 | `POST /phone/<pass>/reply` | — (publishes `skier/<pass>/reply`) | form: `type` ∈ `safe\|help` |
 | `POST /phone/<pass>/reception` | — (toggle; disconnect/reconnect client) | form: `on` ∈ `0\|1` |
+| `GET /rescuer/join` | — (mint `R1…`, spawn rescuer MQTT client, publish first gps, redirect to `/rescuer/<id>`) | — |
+| `GET /rescuer/qr` | — (PNG QR pointing at the LAN `/rescuer/join` URL) | — |
+| `GET /rescuer/<id>` | `rescuer.html` | `rescuer_id`; map + D-pad + possibly-caught list drawn live from the SSE `map` field |
+| `POST /rescuer/<id>/walk` | — (step the rescuer, **publish** `rescuer/<id>/gps`; central updates on receive) | form: `dir` ∈ `up\|down\|left\|right` |
+
+### SSE `map` snapshot (Task 13) — in `/events` dashboard state
+```
+map = {
+  grid_n:   int,                                  # coverage grid resolution
+  lifts:    [{lift, x, y}],                        # fixed lift positions on the box
+  slope:    "A".."D" | null,                       # affected slope (None if no incident)
+  rescuers: [{id, color, x, y, trail:[{x,y}]}],    # live rescuers + their trails
+  covered:  [[gx, gy], ...],                        # searched grid cells
+  pins:     [{pass, name, state, x, y, found}],    # possibly-caught skiers' last-known pos
+  cones:    [{pass, apex:{x,y}, dir:{x,y}, length, half_angle_deg}]  # likely-burial wedges
+}
+```
+Coords are normalized 0..1 (`(0,0)` top-left, `+y` = downhill). Clients only DRAW
+this — coverage and cones are computed in central (single source of truth).
 
 ### phones.py — port 8001 (optional split-ownership build; same routes/variables)
 The split build keeps join + phone routes on `phones.py` (`:8001`) instead of

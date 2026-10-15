@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Lavinville — Rescuer {{ rescuer_id }}{% endblock %}
+{% block subtitle %}Rescuer · {{ rescuer_id }}{% endblock %}
+{% block content %}
+
+<div class="panel" id="idle-panel">
+  <p class="muted">No active incident. The search map appears here the moment an
+    avalanche is reported.</p>
+</div>
+
+<div class="panel" id="map-panel" style="display:none">
+  <h2 id="map-title">🔎 Search area</h2>
+  <div class="map-wrap">
+    <svg id="map" class="map-svg" width="420" height="420" aria-label="search map"></svg>
+  </div>
+  <div class="map-legend muted">
+    <span class="lg lg-cov"></span> searched
+    <span class="lg lg-pin"></span> last seen
+    <span class="lg lg-cone"></span> likely slide
+    <span class="lg lg-found"></span> found
+  </div>
+</div>
+
+<div class="panel" id="dpad-panel" style="display:none">
+  <strong>Walk the slope</strong>
+  <p class="muted" style="margin:6px 0">Each step sweeps the area around you. Gaps
+    stay dark until someone walks them.</p>
+  <div class="dpad">
+    <button class="btn dpad-btn dpad-up"    data-dir="up">▲</button>
+    <button class="btn dpad-btn dpad-left"  data-dir="left">◀</button>
+    <button class="btn dpad-btn dpad-right" data-dir="right">▶</button>
+    <button class="btn dpad-btn dpad-down"  data-dir="down">▼</button>
+  </div>
+</div>
+
+<div class="panel" id="caught-panel" style="display:none">
+  <h2>Possibly caught</h2>
+  <table>
+    <thead><tr><th>Pass</th><th>Name</th><th>State</th><th></th></tr></thead>
+    <tbody id="caught-rows"></tbody>
+  </table>
+</div>
+
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='map.js') }}"></script>
+<script>
+const RID = {{ rescuer_id|tojson }};
+const svg = document.getElementById("map");
+
+function render(d) {
+  const map = d.map || null;
+  const live = !!d.incident;
+  document.getElementById("idle-panel").style.display = live ? "none" : "";
+  document.getElementById("map-panel").style.display = live ? "" : "none";
+  document.getElementById("dpad-panel").style.display = live ? "" : "none";
+  document.getElementById("caught-panel").style.display = live ? "" : "none";
+
+  if (!live) return;
+
+  document.getElementById("map-title").textContent =
+    `🔎 Search area — Slope ${d.incident.slope}`;
+  LavinvilleMap.drawMap(svg, map, 420);
+
+  const rows = (map && map.pins ? map.pins : []).filter(p => !p.found);
+  document.getElementById("caught-rows").innerHTML = rows.map(p =>
+    `<tr><td>${p.pass}</td><td>${p.name}</td>`+
+    `<td><span class="badge state-${p.state}">${p.state}</span></td>`+
+    `<td><button class="btn btn-ok" onclick="markFound('${p.pass}')">Found</button></td></tr>`
+  ).join("");
+}
+
+function markFound(pass) {
+  const fd = new URLSearchParams(); fd.set("pass", pass);
+  fetch("/found", {method:"POST", body:fd});
+}
+
+function walk(dir) {
+  const fd = new URLSearchParams(); fd.set("dir", dir);
+  fetch(`/rescuer/${RID}/walk`, {method:"POST", body:fd});
+}
+
+document.querySelectorAll(".dpad-btn").forEach(b => {
+  b.addEventListener("click", () => walk(b.dataset.dir));
+});
+
+const es = new EventSource("/events");
+es.onmessage = (e) => render(JSON.parse(e.data));
+</script>
+{% endblock %}

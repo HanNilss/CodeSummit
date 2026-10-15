@@ -2,33 +2,77 @@
 {% block title %}Lavinville — Patrol{% endblock %}
 {% block subtitle %}Ski Patrol{% endblock %}
 {% block content %}
-{% if incident %}
-<div class="panel">
-  <h2>Search area — Slope {{ incident.slope }}</h2>
-  <p class="muted">Serving lifts: {{ lifts|join(", ") }}</p>
+
+<div class="panel" id="idle-panel" {% if incident %}style="display:none"{% endif %}>
+  <p class="muted">No active incident.</p>
 </div>
-<div class="panel">
+
+<div class="panel" id="map-panel" {% if not incident %}style="display:none"{% endif %}>
+  <h2 id="map-title">🔎 Search area{% if incident %} — Slope {{ incident.slope }}{% endif %}</h2>
+  <p class="muted" id="map-lifts">{% if incident %}Serving lifts: {{ lifts|join(", ") }}{% endif %}</p>
+  <div class="map-wrap">
+    <svg id="map" class="map-svg" width="420" height="420" aria-label="search map"></svg>
+  </div>
+  <div class="map-legend muted">
+    <span class="lg lg-cov"></span> searched
+    <span class="lg lg-pin"></span> last seen
+    <span class="lg lg-cone"></span> likely slide
+    <span class="lg lg-found"></span> found
+  </div>
+</div>
+
+<div class="panel" id="caught-panel" {% if not incident %}style="display:none"{% endif %}>
   <h2>Possibly caught</h2>
   <table>
     <thead><tr><th>Pass</th><th>Name</th><th>State</th><th>Last lift</th><th>Age</th><th></th></tr></thead>
-    <tbody>
+    <tbody id="caught-rows">
       {% for r in caught_list %}
       <tr><td>{{ r.pass }}</td><td>{{ r.name }}</td>
           <td><span class="badge state-{{ r.state }}">{{ r.state }}</span></td>
           <td>{{ r.last_lift or "—" }}</td><td>{{ r.last_scan_age }}s</td>
           <td>
-            <form method="post" action="/found" style="display:inline">
-              <input type="hidden" name="pass" value="{{ r.pass }}">
-              <button class="btn btn-ok" type="submit">Found</button>
-            </form>
+            <button class="btn btn-ok" onclick="markFound('{{ r.pass }}')">Found</button>
           </td></tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
-{% else %}
-<div class="panel"><p class="muted">No active incident.</p></div>
-{% endif %}
+
 <p><a class="btn" href="/">← dashboard</a> <a class="btn" href="/112">112 view</a></p>
-<script>setTimeout(() => location.reload(), 2000);</script>
+
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='map.js') }}"></script>
+<script>
+const svg = document.getElementById("map");
+
+function markFound(pass) {
+  const fd = new URLSearchParams(); fd.set("pass", pass);
+  fetch("/found", {method:"POST", body:fd});
+}
+
+function render(d) {
+  const live = !!d.incident;
+  document.getElementById("idle-panel").style.display = live ? "none" : "";
+  document.getElementById("map-panel").style.display = live ? "" : "none";
+  document.getElementById("caught-panel").style.display = live ? "" : "none";
+  if (!live) return;
+
+  document.getElementById("map-title").textContent =
+    `🔎 Search area — Slope ${d.incident.slope}`;
+  document.getElementById("map-lifts").textContent =
+    `Serving lifts: ${d.incident.lifts.join(", ")}`;
+  LavinvilleMap.drawMap(svg, d.map, 420);
+
+  document.getElementById("caught-rows").innerHTML = d.caught_list.map(r =>
+    `<tr><td>${r.pass}</td><td>${r.name}</td>`+
+    `<td><span class="badge state-${r.state}">${r.state}</span></td>`+
+    `<td>${r.last_lift||"—"}</td><td>${r.last_scan_age}s</td>`+
+    `<td><button class="btn btn-ok" onclick="markFound('${r.pass}')">Found</button></td></tr>`
+  ).join("");
+}
+
+const es = new EventSource("/events");
+es.onmessage = (e) => render(JSON.parse(e.data));
+</script>
 {% endblock %}
