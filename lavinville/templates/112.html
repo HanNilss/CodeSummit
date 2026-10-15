@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Lavinville — 112{% endblock %}
+{% block subtitle %}Emergency 112{% endblock %}
+{% block content %}
+<div class="panel">
+  <h2>112 report</h2>
+  <p>{{ report.text }}</p>
+  <table>
+    <tr><th>Exposed</th><td>{{ report.counts.exposed }}</td></tr>
+    <tr><th>Safe</th><td>{{ report.counts.safe }}</td></tr>
+    <tr><th>Possibly caught</th><td>{{ report.counts.possibly_caught }}</td></tr>
+    <tr><th>Needs help</th><td>{{ report.counts.needs_help }}</td></tr>
+  </table>
+</div>
+<p><a class="btn" href="/">← dashboard</a> <a class="btn" href="/patrol">Patrol view</a></p>
+<script>setTimeout(() => location.reload(), 2000);</script>
+{% endblock %}

@@ -110,38 +110,40 @@ def lifts_serving(slope):
 
 # ---------------------------------------------------------------------------
 # Seed roster: 20 skiers P01-P20.
-#   - inactive=True  -> only an old scan at startup, never alerted (left hours ago)
-#   - has_app=False  -> actively skiing but no phone app (can never ACK an alert)
-# This is SEED DATA, not a fixed-size assumption. Central keys everything off
-# whatever pass IDs appear at runtime, so jury skiers (P21+) just work.
+#   - has_app=False  -> actively skiing but no phone app (can never ACK an alert).
+#     These 3 sit on a fixed lift with a recent scan, so an incident on their
+#     slope leaves them SENT (unreachable, possibly caught).
+#
+# These are the ONLY seed skiers. Everyone else is simulated at runtime by
+# central (sim app-skiers, prefix "S") or joins live via phone (prefix "P").
+# Central keys state off whatever pass IDs appear, so none of this is fixed-size.
 # ---------------------------------------------------------------------------
 SEED_SKIERS = [
-    {"pass": "P01", "name": "Astrid Lind",      "inactive": False, "has_app": True},
-    {"pass": "P02", "name": "Bjorn Falk",       "inactive": False, "has_app": True},
-    {"pass": "P03", "name": "Celine Vik",       "inactive": False, "has_app": True},
-    {"pass": "P04", "name": "Dag Moen",         "inactive": False, "has_app": True},
-    {"pass": "P05", "name": "Elin Haugen",      "inactive": False, "has_app": True},
-    {"pass": "P06", "name": "Frode Berg",       "inactive": False, "has_app": True},
-    {"pass": "P07", "name": "Gunn Sato",        "inactive": False, "has_app": True},
-    {"pass": "P08", "name": "Henrik Noor",      "inactive": False, "has_app": False},  # no app
-    {"pass": "P09", "name": "Ida Strom",        "inactive": False, "has_app": True},
-    {"pass": "P10", "name": "Jonas Ek",         "inactive": False, "has_app": True},
-    {"pass": "P11", "name": "Kari Dahl",        "inactive": False, "has_app": True},
-    {"pass": "P12", "name": "Lars Holm",        "inactive": False, "has_app": True},
-    {"pass": "P13", "name": "Mia Roos",         "inactive": False, "has_app": True},
-    {"pass": "P14", "name": "Nils Aas",         "inactive": False, "has_app": True},
-    {"pass": "P15", "name": "Olga Ruud",        "inactive": False, "has_app": False},  # no app
-    {"pass": "P16", "name": "Pia Lund",         "inactive": False, "has_app": True},
-    {"pass": "P17", "name": "Rune Oster",       "inactive": True,  "has_app": True},   # left hours ago
-    {"pass": "P18", "name": "Sofie Bakke",      "inactive": True,  "has_app": True},   # left hours ago
-    {"pass": "P19", "name": "Tobias Hagen",     "inactive": True,  "has_app": True},   # left hours ago
-    {"pass": "P20", "name": "Unni Wold",        "inactive": True,  "has_app": True},   # left hours ago
+    {"pass": "N01", "name": "Henrik (no app)", "has_app": False, "fixed_lift": "L2"},
+    {"pass": "N02", "name": "Olga (no app)",   "has_app": False, "fixed_lift": "L3"},
+    {"pass": "N03", "name": "Rune (no app)",   "has_app": False, "fixed_lift": "L1"},
+]
+
+# How many simulated app-skiers central spawns on startup (scan + can be alerted).
+SIM_APP_SKIERS = 12
+SIM_PREFIX = "S"   # simulated app skiers:  S01, S02, ...
+JOIN_PREFIX = "P"  # real people / jury who join via phone: P01, P02, ...
+
+# Simulated-skier display names (cycled; index-based fallback if exhausted).
+SIM_NAMES = [
+    "Astrid", "Bjorn", "Celine", "Dag", "Elin", "Frode", "Gunn", "Ida",
+    "Jonas", "Kari", "Lars", "Mia", "Nils", "Pia", "Sofie", "Tobias",
 ]
 
 
 def seed_by_pass():
-    """Seed roster as a dict keyed by pass id."""
+    """Seed roster (the 3 no-app skiers) as a dict keyed by pass id."""
     return {s["pass"]: dict(s) for s in SEED_SKIERS}
+
+
+def sim_name(i):
+    """Display name for the i-th (1-based) simulated app skier."""
+    return SIM_NAMES[(i - 1) % len(SIM_NAMES)]
 
 
 # Static weather for the dashboard (not actively simulated).
@@ -195,6 +197,21 @@ def decode_json(payload):
 def now_ts():
     """Current unix time in seconds (float), the `ts` used across the contract."""
     return time.time()
+
+
+def lan_ip():
+    """Best-effort LAN IP of this machine, so a phone on the same wifi can reach
+    the server. Falls back to 127.0.0.1. (No packets are actually sent.)"""
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
+    finally:
+        s.close()
 
 
 # ---------------------------------------------------------------------------

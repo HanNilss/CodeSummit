@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Lavinville — Patrol{% endblock %}
+{% block subtitle %}Ski Patrol{% endblock %}
+{% block content %}
+{% if incident %}
+<div class="panel">
+  <h2>Search area — Slope {{ incident.slope }}</h2>
+  <p class="muted">Serving lifts: {{ lifts|join(", ") }}</p>
+</div>
+<div class="panel">
+  <h2>Possibly caught</h2>
+  <table>
+    <thead><tr><th>Pass</th><th>Name</th><th>State</th><th>Last lift</th><th>Age</th><th></th></tr></thead>
+    <tbody>
+      {% for r in caught_list %}
+      <tr><td>{{ r.pass }}</td><td>{{ r.name }}</td>
+          <td><span class="badge state-{{ r.state }}">{{ r.state }}</span></td>
+          <td>{{ r.last_lift or "—" }}</td><td>{{ r.last_scan_age }}s</td>
+          <td>
+            <form method="post" action="/found" style="display:inline">
+              <input type="hidden" name="pass" value="{{ r.pass }}">
+              <button class="btn btn-ok" type="submit">Found</button>
+            </form>
+          </td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="panel"><p class="muted">No active incident.</p></div>
+{% endif %}
+<p><a class="btn" href="/">← dashboard</a> <a class="btn" href="/112">112 view</a></p>
+<script>setTimeout(() => location.reload(), 2000);</script>
+{% endblock %}

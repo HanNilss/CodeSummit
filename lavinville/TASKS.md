@@ -12,8 +12,17 @@ in the same commit as the work. Build order: core (F1–F6)+weather → SHOULD (
 | Graphical profile (the polish) | Person 3 | `templates/`, `static/` |
 | Shared — change only by team agreement | all | `mqttutil.py`, `contract.md` |
 
+## Working prototype (all-in-one, pushed)
+A single-program demo now exists: `central.py` (run via `./run.sh`) serves every UI
+on `:8000` and spawns the simulated world. It covers F1–F6 + weather, plus Last Will
+(F8), patrol (F9), 112 (F10), and QR join. Use it to test/demo; the tasks below are
+the per-owner split build that hardens each piece. Model change from the first plan:
+population is now **3 no-app skiers (N01–N03) + 12 sim app-skiers (S01…) + join-driven
+(P01…)**, not P01–P20.
+
 ## Core (build first)
 - [x] T1 Project skeleton, shared config, contract, steering — pushed to main (all / together)
+- [x] (prototype) F1–F6 + weather, F8/F9/F10, QR join wired in `central.py` — pushed
 - [ ] T2 (F1) Lift gate + ski-pass simulation → `resort/lift/<lift>/scan` (Person 2)
 - [ ] T3 (F1+F2+weather) Central ingest + active set + dashboard with weather strip
       (Person 1 logic · Person 2 weather publish · Person 3 `dashboard.html`)

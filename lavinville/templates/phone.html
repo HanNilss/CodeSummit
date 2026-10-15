@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Phone — {{ skier.name }}{% endblock %}
+{% block subtitle %}Phone · {{ skier.pass }} {{ skier.name }}{% endblock %}
+{% block content %}
+
+{% if no_app %}
+<div class="panel"><p class="muted">This skier has no app — no phone to show.</p></div>
+{% else %}
+
+{% if alert %}
+<div class="panel" style="border-color:var(--danger)">
+  <h2 style="color:var(--danger)">🚨 {{ alert.text }}</h2>
+  <p class="muted">Incident {{ alert.incident }} · slope {{ alert.slope }}</p>
+  <form method="post" action="/phone/{{ skier.pass }}/reply" style="display:inline">
+    <input type="hidden" name="type" value="safe">
+    <button class="btn btn-ok" type="submit">I'm safe</button>
+  </form>
+  <form method="post" action="/phone/{{ skier.pass }}/reply" style="display:inline">
+    <input type="hidden" name="type" value="help">
+    <button class="btn btn-danger" type="submit">I need help</button>
+  </form>
+  {% if state %}<p class="muted">Last reply: <b>{{ state }}</b></p>{% endif %}
+</div>
+{% else %}
+<div class="panel"><p class="muted">No alerts. Enjoy the slopes. 🎿</p></div>
+{% endif %}
+
+<div class="panel">
+  <strong>Reception:</strong> {{ "ON" if reception else "OFF" }}
+  <form method="post" action="/phone/{{ skier.pass }}/reception" style="display:inline">
+    <input type="hidden" name="on" value="{{ 0 if reception else 1 }}">
+    <button class="btn" type="submit">Turn {{ "OFF" if reception else "ON" }}</button>
+  </form>
+  <p class="muted">OFF drops the connection abruptly (Last Will fires). ON reconnects and gets queued alerts.</p>
+</div>
+
+<script>
+// Light auto-refresh so a pushed alert shows up without manual reload.
+setTimeout(() => location.reload(), 3000);
+</script>
+{% endif %}
+<p><a class="btn" href="/">← all skiers</a></p>
+{% endblock %}

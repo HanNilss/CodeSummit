@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Lavinville — Safety Center{% endblock %}
+{% block subtitle %}Safety Center Dashboard{% endblock %}
+{% block content %}
+
+<div class="panel" id="weather">
+  <strong>Weather</strong> —
+  Risk <b id="w-risk">{{ weather.risk_level }}</b>/5 ·
+  Wind <b id="w-wind">{{ weather.wind }}</b> m/s ·
+  Snow <b id="w-snow">{{ weather.snow_cm }}</b> cm
+</div>
+
+<div class="panel" style="display:flex; gap:20px; align-items:center; flex-wrap:wrap">
+  <img src="/qr" alt="Join QR" width="150" height="150"
+       style="background:#fff; padding:6px; border-radius:8px">
+  <div>
+    <strong>📲 Join as a skier</strong>
+    <p class="muted" style="margin:6px 0">Scan the QR, or open this on your phone (same wifi):</p>
+    <p style="font-size:18px"><a class="btn" href="{{ join_url }}">{{ join_url }}</a></p>
+  </div>
+</div>
+
+<div class="panel">
+  <strong>Trigger avalanche sensor</strong>
+  <div style="margin-top:8px">
+    {% for s in ["A","B","C","D"] %}
+    <form method="post" action="/trigger" style="display:inline">
+      <input type="hidden" name="slope" value="{{ s }}">
+      <button class="btn btn-danger" type="submit">Slope {{ s }}</button>
+    </form>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="panel">
+  <span class="muted">Passes sold today</span>
+  <div class="big-number" id="sold">{{ passes_sold }}</div>
+  <span class="muted">Active now</span>
+  <div class="big-number" id="active">{{ active_now }}</div>
+</div>
+
+<div class="panel" id="incident-panel" {% if not incident %}style="display:none"{% endif %}>
+  <h2>🚨 <span id="inc-head">{% if incident %}Incident — Slope {{ incident.slope }} (lifts {{ incident.lifts|join(", ") }}){% endif %}</span></h2>
+  <span class="muted">Possibly caught</span>
+  <div class="big-number" id="caught">{{ possibly_caught }}</div>
+  <div class="muted" id="breakdown">
+    HELP {{ breakdown.HELP }} · SENT {{ breakdown.SENT }} · DELIVERED {{ breakdown.DELIVERED }}
+    · SAFE {{ breakdown.SAFE }} · FOUND {{ breakdown.FOUND }}
+  </div>
+  <table style="margin-top:12px">
+    <thead><tr><th>#</th><th>Pass</th><th>Name</th><th>State</th><th>Last lift</th><th>Age</th></tr></thead>
+    <tbody id="caught-rows">
+      {% for r in caught_list %}
+      <tr><td>{{ loop.index }}</td><td>{{ r.pass }}</td><td>{{ r.name }}</td>
+          <td><span class="badge state-{{ r.state }}">{{ r.state }}</span></td>
+          <td>{{ r.last_lift or "—" }}</td><td>{{ r.last_scan_age }}s</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p style="margin-top:10px"><a class="btn" href="/patrol">Patrol view</a> <a class="btn" href="/112">112 view</a></p>
+</div>
+
+<div class="panel">
+  <h2>Skiers</h2>
+  <table>
+    <thead><tr><th>Pass</th><th>Name</th><th>Last lift</th><th>Age</th><th>Active</th><th>Contact</th></tr></thead>
+    <tbody id="skier-rows">
+      {% for r in skiers %}
+      <tr><td>{{ r.pass }}</td><td>{{ r.name }}</td><td>{{ r.last_lift or "—" }}</td>
+          <td>{% if r.last_scan_age is not none %}{{ r.last_scan_age }}s{% else %}—{% endif %}</td>
+          <td>{{ "✅" if r.active else "—" }}</td>
+          <td>{{ "📵 lost contact" if r.lost_contact else "" }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% endblock %}
+{% block scripts %}
+<script>
+const order = {HELP:0, SENT:1, DELIVERED:2};
+const es = new EventSource("/events");
+es.onmessage = (e) => {
+  const d = JSON.parse(e.data);
+  document.getElementById("w-risk").textContent = d.weather.risk_level;
+  document.getElementById("w-wind").textContent = d.weather.wind;
+  document.getElementById("w-snow").textContent = d.weather.snow_cm;
+  document.getElementById("sold").textContent = d.passes_sold;
+  document.getElementById("active").textContent = d.active_now;
+
+  const ip = document.getElementById("incident-panel");
+  if (d.incident) {
+    ip.style.display = "";
+    document.getElementById("inc-head").textContent =
+      `Incident — Slope ${d.incident.slope} (lifts ${d.incident.lifts.join(", ")})`;
+    document.getElementById("caught").textContent = d.possibly_caught;
+    const b = d.breakdown;
+    document.getElementById("breakdown").textContent =
+      `HELP ${b.HELP} · SENT ${b.SENT} · DELIVERED ${b.DELIVERED} · SAFE ${b.SAFE} · FOUND ${b.FOUND}`;
+    document.getElementById("caught-rows").innerHTML = d.caught_list.map((r,i) =>
+      `<tr><td>${i+1}</td><td>${r.pass}</td><td>${r.name}</td>`+
+      `<td><span class="badge state-${r.state}">${r.state}</span></td>`+
+      `<td>${r.last_lift||"—"}</td><td>${r.last_scan_age}s</td></tr>`).join("");
+  } else { ip.style.display = "none"; }
+
+  document.getElementById("skier-rows").innerHTML = d.skiers.map(r =>
+    `<tr><td>${r.pass}</td><td>${r.name}</td><td>${r.last_lift||"—"}</td>`+
+    `<td>${r.last_scan_age!=null?r.last_scan_age+"s":"—"}</td>`+
+    `<td>${r.active?"✅":"—"}</td>`+
+    `<td>${r.lost_contact?"📵 lost contact":""}</td></tr>`).join("");
+};
+</script>
+{% endblock %}
